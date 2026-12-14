@@ -1,0 +1,102 @@
+version: "2"
+
+run:
+  timeout: 5m
+  tests: true
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
+
+severity:
+  default: error
+
+linters:
+  default: none
+  enable:
+    # correctness
+    - govet
+    - staticcheck
+    - unused
+    - unparam
+    - unconvert
+    - ineffassign
+    - errcheck
+    - errorlint
+    - nilerr
+    - nilnil
+    - forcetypeassert
+    - copyloopvar
+    - durationcheck
+    - reassign
+    - exhaustive
+    # high-signal style
+    - gocritic
+    - revive
+    - misspell
+    - dupword
+    - predeclared
+    - errname
+    - asciicheck
+    # complexity
+    - gocognit
+    - nestif
+    - funlen
+    # security & resources
+    - gosec
+    - bidichk
+    - noctx
+    - containedctx
+    - fatcontext
+    # testing
+    - thelper
+    - usetesting
+    # modernization & meta
+    - modernize
+    - exptostd
+    - usestdlibvars
+    - nolintlint
+
+  exclusions:
+    presets:
+      - comments
+    paths:
+      - vendor$
+    rules:
+      - path: _test\.go
+        linters:
+          - funlen
+          - gocognit
+          - gosec
+
+  settings:
+    errcheck:
+      check-type-assertions: true
+    exhaustive:
+      default-signifies-exhaustive: true
+    funlen:
+      lines: 120
+      statements: 80
+    gocognit:
+      min-complexity: 18
+    nolintlint:
+      allow-unused: false
+      require-explanation: true
+      require-specific: true
+
+formatters:
+  enable:
+    - goimports
+    - gofumpt
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/badiwidya/mdr
+    gofumpt:
+      extra:
+        group-params: true
+        clothe-returns: true
+  exclusions:
+    generated: lax
+    paths:
+      - vendor$
