@@ -94,12 +94,23 @@ func loadCheckedFile(cleanPath, safePath string, info os.FileInfo) ([]byte, erro
 		return nil, err
 	}
 
-	data, err := ReadBounded(file, MaxInputBytes)
+	return readChecked(file, MaxInputBytes, fmt.Sprintf("%q", safePath))
+}
+
+func LoadStdin(r io.Reader) ([]byte, error) {
+	if r == nil {
+		return nil, errors.New("cannot read stdin: missing input stream")
+	}
+	return readChecked(r, MaxInputBytes, "stdin")
+}
+
+func readChecked(r io.Reader, limit int64, label string) ([]byte, error) {
+	data, err := ReadBounded(r, limit)
 	if err != nil {
 		if errors.Is(err, ErrInputTooLarge) {
-			return nil, fmt.Errorf("cannot read %q: %w", safePath, ErrInputTooLarge)
+			return nil, fmt.Errorf("cannot read %s: %w", label, ErrInputTooLarge)
 		}
-		return nil, fmt.Errorf("cannot read %q: %s", safePath, sanitize.Diagnostic(err.Error()))
+		return nil, fmt.Errorf("cannot read %s: %s", label, sanitize.Diagnostic(err.Error()))
 	}
 	return data, nil
 }

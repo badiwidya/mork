@@ -8,11 +8,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/badiwidya/mdr/internal/cli"
 	"github.com/badiwidya/mdr/internal/session"
+	"github.com/badiwidya/mdr/internal/source"
 	"github.com/badiwidya/mdr/internal/tui"
 )
 
@@ -30,6 +32,7 @@ type fakeStream struct {
 
 func (f *fakeStream) Read(p []byte) (int, error)  { return f.buf.Read(p) }
 func (f *fakeStream) Write(p []byte) (int, error) { return f.buf.Write(p) }
+func (f *fakeStream) Close() error                { return nil }
 func (f *fakeStream) Fd() uintptr                 { return f.fd }
 
 type sessionCapture struct {
@@ -454,5 +457,267 @@ func TestRunRejectsUnknownFlag(t *testing.T) {
 	}
 	if stderr.Len() == 0 {
 		t.Errorf("stderr empty, want error message")
+	}
+}
+
+const ttyFd = 12
+
+func pipedTestDeps(stdin io.Reader, getwd func() (string, error), run cli.Runner) (cli.Deps, *fakeStream, *fakeStream, *bytes.Buffer) {
+	tty := &fakeStream{fd: ttyFd}
+	stdout := &fakeStream{fd: stdoutFd}
+	stderr := &bytes.Buffer{}
+
+	deps := cli.Deps{
+		Stdin:  stdin,
+		Stdout: stdout,
+		Stderr: stderr,
+		IsTerminal: func(fd uintptr) bool {
+			return fd == stdoutFd || fd == ttyFd
+		},
+		OpenTTY:    func() (io.ReadCloser, error) { return tty, nil },
+		Getwd:      getwd,
+		RunSession: run,
+	}
+	return deps, tty, stdout, stderr
+}
+
+func TestRunPipedStdinTakesPrecedenceOverREADMEAndOpensAfterEOF(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("# From README\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	pr, pw := io.Pipe()
+	t.Cleanup(func() {
+		_ = pr.Close()
+		_ = pw.Close()
+	})
+
+	started := make(chan *session.Session, 1)
+	var tty *fakeStream
+	var deps cli.Deps
+	var stderr *bytes.Buffer
+	deps, tty, _, stderr = pipedTestDeps(
+		pr,
+		func() (string, error) { return dir, nil },
+		func(s *session.Session, input io.Reader, _ io.Writer) error {
+			if input != tty {
+				return errors.New("expected controlling terminal input")
+			}
+			s.Resize(40, 5)
+			started <- s
+			return nil
+		},
+	)
+
+	codeCh := make(chan int, 1)
+	go func() {
+		codeCh <- cli.Run(nil, deps)
+	}()
+
+	if _, err := pw.Write([]byte("# From Pipe\n")); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case <-started:
+		t.Fatal("RunSession started before stdin EOF")
+	case <-time.After(30 * time.Millisecond):
+	}
+
+	if err := pw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	if code := <-codeCh; code != 0 {
+		t.Fatalf("Run() = %d, want 0; stderr=%q", code, stderr.String())
+	}
+	sess := <-started
+	lines := strings.Join(sess.VisibleLines(), "\n")
+	if !strings.Contains(lines, "From Pipe") {
+		t.Errorf("VisibleLines = %q, want From Pipe", lines)
+	}
+	if strings.Contains(lines, "From README") {
+		t.Errorf("VisibleLines = %q, should not open README.md", lines)
+	}
+	if !strings.Contains(sess.StatusLine(), "stdin") {
+		t.Errorf("StatusLine() = %q, want stdin", sess.StatusLine())
+	}
+}
+
+func TestRunPipedStdinUsesControllingTerminalToQuit(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	stdin := &fakeStream{fd: stdinFd}
+	if _, err := stdin.buf.WriteString("# Piped Snapshot\n"); err != nil {
+		t.Fatal(err)
+	}
+	deps, tty, _, stderr := pipedTestDeps(stdin, func() (string, error) { return dir, nil }, tui.Run)
+	if _, err := tty.buf.WriteString("q"); err != nil {
+		t.Fatal(err)
+	}
+
+	if code := cli.Run(nil, deps); code != 0 {
+		t.Fatalf("Run() = %d, want 0; stderr=%q", code, stderr.String())
+	}
+	if stderr.Len() != 0 {
+		t.Errorf("stderr = %q, want empty", stderr.String())
+	}
+}
+
+func TestRunExplicitPathTakesPrecedenceOverPipedStdin(t *testing.T) {
+	t.Parallel()
+
+	path := writeDoc(t, "explicit.md", "# Explicit File\n")
+	stdin := &fakeStream{fd: stdinFd}
+	if _, err := stdin.buf.WriteString("# Ignored Pipe\n"); err != nil {
+		t.Fatal(err)
+	}
+	captured := &sessionCapture{}
+	deps, _, _, stderr := pipedTestDeps(stdin, nil, captured.runner)
+
+	if code := cli.Run([]string{path}, deps); code != 0 {
+		t.Fatalf("Run() = %d, want 0; stderr=%q", code, stderr.String())
+	}
+	if !captured.called {
+		t.Fatal("RunSession was not called")
+	}
+	lines := strings.Join(captured.session.VisibleLines(), "\n")
+	if !strings.Contains(lines, "Explicit File") {
+		t.Errorf("VisibleLines = %q, want Explicit File", lines)
+	}
+	if strings.Contains(lines, "Ignored Pipe") {
+		t.Errorf("VisibleLines = %q, should not read piped stdin", lines)
+	}
+	if !strings.Contains(captured.session.StatusLine(), "explicit.md") {
+		t.Errorf("StatusLine() = %q, want explicit.md", captured.session.StatusLine())
+	}
+}
+
+func TestRunPipedStdinRejectsOverLimitWithoutWaitingForEOF(t *testing.T) {
+	t.Parallel()
+
+	pr, pw := io.Pipe()
+	t.Cleanup(func() {
+		_ = pr.Close()
+		_ = pw.Close()
+	})
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+
+	go func() {
+		chunk := bytes.Repeat([]byte("a"), 64*1024)
+		for written := int64(0); written < source.MaxInputBytes; {
+			n := min(int64(len(chunk)), source.MaxInputBytes-written)
+			if _, err := pw.Write(chunk[:n]); err != nil {
+				return
+			}
+			written += n
+		}
+		_, _ = pw.Write([]byte("b"))
+		<-release
+	}()
+
+	captured := &sessionCapture{}
+	deps, _, stdout, stderr := pipedTestDeps(pr, func() (string, error) { return t.TempDir(), nil }, captured.runner)
+
+	codeCh := make(chan int, 1)
+	go func() {
+		codeCh <- cli.Run(nil, deps)
+	}()
+
+	select {
+	case code := <-codeCh:
+		if code != 1 {
+			t.Fatalf("Run() = %d, want 1", code)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run() waited for EOF on over-limit stdin")
+	}
+
+	if captured.called {
+		t.Errorf("RunSession called, want no partial preview")
+	}
+	if stdout.buf.Len() != 0 {
+		t.Errorf("stdout = %q, want empty", stdout.buf.String())
+	}
+	if !strings.Contains(stderr.String(), "20 MiB") {
+		t.Errorf("stderr = %q, want 20 MiB limit explanation", stderr.String())
+	}
+}
+
+func TestRunPipedStdinRequiresControllingTerminalAndTerminalOutput(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		stdoutTTY bool
+		openTTY   func() (io.ReadCloser, error)
+		ttyIsTerm bool
+	}{
+		{
+			name:      "redirected stdout",
+			stdoutTTY: false,
+			openTTY:   func() (io.ReadCloser, error) { return &fakeStream{fd: ttyFd}, nil },
+			ttyIsTerm: true,
+		},
+		{
+			name:      "open tty fails",
+			stdoutTTY: true,
+			openTTY:   func() (io.ReadCloser, error) { return nil, errors.New("no tty") },
+			ttyIsTerm: false,
+		},
+		{
+			name:      "opened tty is not terminal",
+			stdoutTTY: true,
+			openTTY:   func() (io.ReadCloser, error) { return &fakeStream{fd: ttyFd}, nil },
+			ttyIsTerm: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			stdin := &fakeStream{fd: stdinFd}
+			_, _ = stdin.buf.WriteString("# Piped\n")
+			stdout := &fakeStream{fd: stdoutFd}
+			stderr := &bytes.Buffer{}
+			captured := &sessionCapture{}
+
+			deps := cli.Deps{
+				Stdin:  stdin,
+				Stdout: stdout,
+				Stderr: stderr,
+				IsTerminal: func(fd uintptr) bool {
+					if fd == stdoutFd {
+						return tt.stdoutTTY
+					}
+					if fd == ttyFd {
+						return tt.ttyIsTerm
+					}
+					return false
+				},
+				OpenTTY:    tt.openTTY,
+				Getwd:      func() (string, error) { return t.TempDir(), nil },
+				RunSession: captured.runner,
+			}
+
+			if code := cli.Run(nil, deps); code != 1 {
+				t.Fatalf("Run() = %d, want 1", code)
+			}
+			if captured.called {
+				t.Errorf("RunSession called, want not called")
+			}
+			if stdout.buf.Len() != 0 {
+				t.Errorf("stdout = %q, want empty", stdout.buf.String())
+			}
+			if !strings.Contains(stderr.String(), "interactive terminal") {
+				t.Errorf("stderr = %q, want interactive terminal explanation", stderr.String())
+			}
+		})
 	}
 }

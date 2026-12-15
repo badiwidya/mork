@@ -24,6 +24,7 @@ type Deps struct {
 	Stdout     io.Writer
 	Stderr     io.Writer
 	IsTerminal func(fd uintptr) bool
+	OpenTTY    func() (io.ReadCloser, error)
 	Getwd      func() (string, error)
 	RunSession Runner
 }
@@ -34,6 +35,7 @@ func DefaultDeps() Deps {
 		Stdout:     os.Stdout,
 		Stderr:     os.Stderr,
 		IsTerminal: term.IsTerminal,
+		OpenTTY:    func() (io.ReadCloser, error) { return os.Open("/dev/tty") },
 		Getwd:      os.Getwd,
 		RunSession: tui.Run,
 	}
@@ -68,20 +70,29 @@ func Run(args []string, deps Deps) int {
 		writeError(deps.Stderr, errors.New("interactive terminal required: standard output must be a terminal"))
 		return 1
 	}
-	if !isTerminalStream(deps.Stdin, deps.IsTerminal) {
-		writeError(deps.Stderr, errors.New("interactive terminal required: standard input must be a terminal"))
-		return 1
+
+	stdinIsTTY := isTerminalStream(deps.Stdin, deps.IsTerminal)
+	inputReader := deps.Stdin
+	if !stdinIsTTY {
+		tty, err := openControllingTTY(deps.OpenTTY, deps.IsTerminal)
+		if err != nil {
+			writeError(deps.Stderr, err)
+			return 1
+		}
+		defer func() { _ = tty.Close() }()
+		inputReader = tty
 	}
 
-	targetPath, content, err := loadTarget(posArgs, deps.Getwd)
+	doc, err := loadInput(posArgs, stdinIsTTY, deps.Stdin, deps.Getwd)
 	if err != nil {
 		writeError(deps.Stderr, err)
 		return 1
 	}
 
-	sess := session.New(content, 0, 0)
-	sess.SetDocumentName(filepath.Base(filepath.Clean(targetPath)))
-	if err := deps.RunSession(sess, deps.Stdin, deps.Stdout); err != nil {
+	sess := session.New(doc.content, 0, 0)
+	sess.SetDocumentName(doc.name)
+	sess.SetBaseDir(doc.baseDir)
+	if err := deps.RunSession(sess, inputReader, deps.Stdout); err != nil {
 		if errors.Is(err, tea.ErrInterrupted) {
 			return 1
 		}
@@ -91,24 +102,80 @@ func Run(args []string, deps Deps) int {
 	return 0
 }
 
-func loadTarget(posArgs []string, getwd func() (string, error)) (string, []byte, error) {
-	if len(posArgs) == 1 {
-		return source.LoadTarget(posArgs[0])
+type loadedInput struct {
+	name    string
+	baseDir string
+	content []byte
+}
+
+func openControllingTTY(openTTY func() (io.ReadCloser, error), isTerminal func(fd uintptr) bool) (io.ReadCloser, error) {
+	if openTTY == nil {
+		return nil, errors.New("interactive terminal required: standard input must be a terminal")
 	}
+	tty, err := openTTY()
+	if err != nil {
+		return nil, errors.New("interactive terminal required: standard input is not a terminal and controlling terminal is unavailable")
+	}
+	if !isTerminalStream(tty, isTerminal) {
+		_ = tty.Close()
+		return nil, errors.New("interactive terminal required: controlling terminal is not a terminal")
+	}
+	return tty, nil
+}
+
+func loadInput(posArgs []string, stdinIsTTY bool, stdin io.Reader, getwd func() (string, error)) (loadedInput, error) {
+	if len(posArgs) == 1 {
+		return loadTargetInput(posArgs[0])
+	}
+
+	wd, err := currentWorkingDir(getwd)
+	if err != nil {
+		return loadedInput{}, err
+	}
+
+	if !stdinIsTTY {
+		content, err := source.LoadStdin(stdin)
+		if err != nil {
+			return loadedInput{}, err
+		}
+		return loadedInput{
+			name:    "stdin",
+			baseDir: wd,
+			content: content,
+		}, nil
+	}
+
+	return loadTargetInput(wd)
+}
+
+func loadTargetInput(target string) (loadedInput, error) {
+	targetPath, content, err := source.LoadTarget(target)
+	if err != nil {
+		return loadedInput{}, err
+	}
+	clean := filepath.Clean(targetPath)
+	return loadedInput{
+		name:    filepath.Base(clean),
+		baseDir: filepath.Dir(clean),
+		content: content,
+	}, nil
+}
+
+func currentWorkingDir(getwd func() (string, error)) (string, error) {
 	if getwd == nil {
 		getwd = os.Getwd
 	}
 	wd, err := getwd()
 	if err != nil {
-		return "", nil, fmt.Errorf("determine working directory: %w", err)
+		return "", fmt.Errorf("determine working directory: %w", err)
 	}
-	return source.LoadTarget(wd)
+	return wd, nil
 }
 
 func writeUsage(w io.Writer) {
 	_, _ = fmt.Fprint(w, `usage: mdr [options] [file.md | dir]
 
-Open a Markdown file, a directory's README.md, or README.md in the working directory.
+Open a Markdown file, a directory's README.md, piped standard input, or README.md in the working directory.
 
 Options:
   -h, --help     Show this help message and exit

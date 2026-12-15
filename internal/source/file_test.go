@@ -404,3 +404,82 @@ func TestLoadTargetDirectoryMissingREADME(t *testing.T) {
 		t.Errorf("LoadTarget(%q) error = %q, want attempted path %q", dir, err.Error(), wantAttempt)
 	}
 }
+
+func TestLoadStdinValidAndEmpty(t *testing.T) {
+	t.Parallel()
+
+	t.Run("empty", func(t *testing.T) {
+		t.Parallel()
+
+		data, err := source.LoadStdin(strings.NewReader(""))
+		if err != nil {
+			t.Fatalf("LoadStdin(empty) error = %v, want nil", err)
+		}
+		if len(data) != 0 {
+			t.Errorf("LoadStdin(empty) len = %d, want 0", len(data))
+		}
+	})
+
+	t.Run("exact limit", func(t *testing.T) {
+		t.Parallel()
+
+		payload := bytes.Repeat([]byte("a"), int(source.MaxInputBytes))
+		data, err := source.LoadStdin(bytes.NewReader(payload))
+		if err != nil {
+			t.Fatalf("LoadStdin(20MiB) error = %v, want nil", err)
+		}
+		if len(data) != int(source.MaxInputBytes) {
+			t.Errorf("LoadStdin(20MiB) len = %d, want %d", len(data), source.MaxInputBytes)
+		}
+	})
+}
+
+func TestLoadStdinFailsOnFirstExtraByteWithoutWaitingForEOF(t *testing.T) {
+	t.Parallel()
+
+	pr, pw := io.Pipe()
+	t.Cleanup(func() {
+		_ = pr.Close()
+		_ = pw.Close()
+	})
+
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+
+	go func() {
+		chunk := bytes.Repeat([]byte("x"), 64*1024)
+		for written := int64(0); written < source.MaxInputBytes; {
+			n := min(int64(len(chunk)), source.MaxInputBytes-written)
+			if _, err := pw.Write(chunk[:n]); err != nil {
+				return
+			}
+			written += n
+		}
+		// Write the first extra byte, then block before closing to prove
+		// LoadStdin fails immediately without waiting for EOF.
+		_, _ = pw.Write([]byte("y"))
+		<-release
+	}()
+
+	type result struct {
+		data []byte
+		err  error
+	}
+	resCh := make(chan result, 1)
+	go func() {
+		data, err := source.LoadStdin(pr)
+		resCh <- result{data: data, err: err}
+	}()
+
+	select {
+	case res := <-resCh:
+		if !errors.Is(res.err, source.ErrInputTooLarge) {
+			t.Fatalf("LoadStdin(20MiB+1) error = %v, want ErrInputTooLarge", res.err)
+		}
+		if res.data != nil {
+			t.Errorf("LoadStdin(20MiB+1) data = %v, want nil", res.data)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("LoadStdin(20MiB+1) waited for EOF instead of failing on first extra byte")
+	}
+}

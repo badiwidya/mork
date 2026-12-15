@@ -13,6 +13,7 @@ type Session struct {
 	doc      document
 	layout   layout
 	docName  string
+	baseDir  string
 	feedback string
 	width    int
 	height   int
@@ -29,6 +30,10 @@ func New(content []byte, width, height int) *Session {
 
 func (s *Session) SetDocumentName(name string) {
 	s.docName = sanitize.Diagnostic(name)
+}
+
+func (s *Session) SetBaseDir(dir string) {
+	s.baseDir = dir
 }
 
 func (s *Session) Resize(width, height int) {
