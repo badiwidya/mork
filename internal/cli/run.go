@@ -12,6 +12,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/term"
 
+	"github.com/badiwidya/mdr/internal/opener"
 	"github.com/badiwidya/mdr/internal/sanitize"
 	"github.com/badiwidya/mdr/internal/session"
 	"github.com/badiwidya/mdr/internal/source"
@@ -22,24 +23,26 @@ import (
 type Runner func(s *session.Session, input io.Reader, output io.Writer, opts ...tui.Option) error
 
 type Deps struct {
-	Stdin      io.Reader
-	Stdout     io.Writer
-	Stderr     io.Writer
-	IsTerminal func(fd uintptr) bool
-	OpenTTY    func() (io.ReadCloser, error)
-	Getwd      func() (string, error)
-	RunSession Runner
+	Stdin        io.Reader
+	Stdout       io.Writer
+	Stderr       io.Writer
+	IsTerminal   func(fd uintptr) bool
+	OpenTTY      func() (io.ReadCloser, error)
+	Getwd        func() (string, error)
+	RunSession   Runner
+	OpenExternal func(target string) error
 }
 
 func DefaultDeps() Deps {
 	return Deps{
-		Stdin:      os.Stdin,
-		Stdout:     os.Stdout,
-		Stderr:     os.Stderr,
-		IsTerminal: term.IsTerminal,
-		OpenTTY:    func() (io.ReadCloser, error) { return os.Open("/dev/tty") },
-		Getwd:      os.Getwd,
-		RunSession: tui.Run,
+		Stdin:        os.Stdin,
+		Stdout:       os.Stdout,
+		Stderr:       os.Stderr,
+		IsTerminal:   term.IsTerminal,
+		OpenTTY:      func() (io.ReadCloser, error) { return os.Open("/dev/tty") },
+		Getwd:        os.Getwd,
+		RunSession:   tui.Run,
+		OpenExternal: opener.Open,
 	}
 }
 
@@ -103,6 +106,9 @@ func Run(args []string, deps Deps) int {
 	sess := session.New(doc.content, 0, 0)
 	sess.SetDocumentName(doc.name)
 	sess.SetBaseDir(doc.baseDir)
+	if deps.OpenExternal != nil {
+		sess.SetExternalOpener(deps.OpenExternal)
+	}
 	if err := deps.RunSession(sess, inputReader, deps.Stdout, runOpts...); err != nil {
 		if errors.Is(err, tea.ErrInterrupted) {
 			return 1

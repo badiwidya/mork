@@ -833,3 +833,43 @@ func TestRunHotReload(t *testing.T) {
 		}
 	})
 }
+
+func TestRunWiresExternalOpener(t *testing.T) {
+	t.Parallel()
+
+	path := writeDoc(t, "doc.md", "[web](https://example.com)\n")
+	captured := &sessionCapture{}
+	var calls []string
+	runner := func(s *session.Session, _ io.Reader, _ io.Writer, _ ...tui.Option) error {
+		captured.called = true
+		captured.session = s
+		s.Resize(40, 5)
+		s.HandleClick(0, 0)
+		return nil
+	}
+	deps, _, stderr := testDeps(true, true, runner)
+	deps.OpenExternal = func(target string) error {
+		calls = append(calls, target)
+		return nil
+	}
+
+	if code := cli.Run([]string{path}, deps); code != 0 {
+		t.Fatalf("Run() = %d, want 0; stderr=%q", code, stderr.String())
+	}
+	if !captured.called {
+		t.Fatal("RunSession was not called")
+	}
+	if len(calls) != 1 || calls[0] != "https://example.com" {
+		t.Errorf("OpenExternal calls = %q, want [%q]", calls, "https://example.com")
+	}
+	lines := strings.Join(captured.session.VisibleLines(), "\n")
+	if !strings.Contains(lines, "web") {
+		t.Errorf("VisibleLines = %q, want unchanged document containing %q", lines, "web")
+	}
+	if status := captured.session.StatusLine(); !strings.Contains(status, "doc.md") || strings.Contains(status, "unsupported") {
+		t.Errorf("StatusLine() = %q, want doc.md without error", status)
+	}
+	if cli.DefaultDeps().OpenExternal == nil {
+		t.Error("DefaultDeps().OpenExternal = nil, want opener.Open")
+	}
+}

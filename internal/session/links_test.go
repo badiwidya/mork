@@ -449,11 +449,14 @@ func TestLinkUnsupportedDestinationsLeavePreview(t *testing.T) {
 		want string
 	}{
 		{name: "text file", dest: "note.txt", want: "unsupported file format"},
-		{name: "pdf file", dest: "doc.pdf", want: "unsupported file format"},
+		{name: "image file", dest: "photo.png", want: "unsupported file format"},
 		{name: "directory", dest: "subdir/", want: "is a directory"},
-		{name: "https URL", dest: "https://example.com", want: "unsupported link destination"},
 		{name: "file URL", dest: "file:///etc/passwd", want: "unsupported link destination"},
 		{name: "javascript URL", dest: "javascript:alert(1)", want: "unsupported link destination"},
+		{name: "mailto URL", dest: "mailto:dev@example.com", want: "unsupported link destination"},
+		{name: "ftp URL", dest: "ftp://example.com/a", want: "unsupported link destination"},
+		{name: "http URL without host", dest: "http://", want: "unsupported link destination"},
+		{name: "https URL without host", dest: "https:nohost", want: "unsupported link destination"},
 		{name: "fragment only", dest: "#heading", want: "unsupported link destination"},
 		{name: "cross-document fragment", dest: "other.md#sec", want: "unsupported link destination"},
 		{name: "query string", dest: "other.md?x=1", want: "unsupported link destination"},
@@ -466,15 +469,18 @@ func TestLinkUnsupportedDestinationsLeavePreview(t *testing.T) {
 
 			dir := t.TempDir()
 			linkWriteFile(t, filepath.Join(dir, "note.txt"), "# Note\n")
-			linkWriteFile(t, filepath.Join(dir, "doc.pdf"), "%PDF-1.4\n")
+			linkWriteFile(t, filepath.Join(dir, "photo.png"), "png\n")
 			linkWriteFile(t, filepath.Join(dir, "other.md"), "# Other\n")
 			if err := os.Mkdir(filepath.Join(dir, "subdir"), 0o755); err != nil {
 				t.Fatalf("Mkdir(subdir) error = %v", err)
 			}
 
+			recorder := &linkOpenerRecorder{}
 			s := linkNewSession(dir, "README.md", fmt.Sprintf("[link](%s)\n", tt.dest), 200)
+			s.SetExternalOpener(recorder.open)
 			before := s.VisibleLines()
 			s.HandleClick(50, 0)
+			linkWantOpenerCalls(t, recorder, nil)
 			linkWantUnchanged(t, s, before)
 			linkWantStatusContains(t, s, "README.md", tt.want)
 		})
@@ -509,5 +515,302 @@ func TestLinkControlDestinationSanitized(t *testing.T) {
 	linkWantUnchanged(t, s, before)
 	if status := s.StatusLine(); strings.Contains(status, "\x1b") {
 		t.Errorf("StatusLine() = %q, want no escape sequence", status)
+	}
+}
+
+type linkOpenerRecorder struct {
+	calls []string
+	err   error
+}
+
+func (r *linkOpenerRecorder) open(target string) error {
+	r.calls = append(r.calls, target)
+	return r.err
+}
+
+func linkWantOpenerCalls(t *testing.T, recorder *linkOpenerRecorder, want []string) {
+	t.Helper()
+	if !reflect.DeepEqual(recorder.calls, want) {
+		t.Errorf("external opener calls = %q, want %q", recorder.calls, want)
+	}
+}
+
+func TestExternalPreviewDoesNotInvokeOpener(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	linkWriteFile(t, filepath.Join(dir, "guide.pdf"), "%PDF-1.4\n")
+
+	recorder := &linkOpenerRecorder{}
+	s := linkNewSession(dir, "README.md", "[web](https://example.com/a?x=1#top) [pdf](guide.pdf) https://bare.example\n", 80)
+	s.SetExternalOpener(recorder.open)
+	_ = s.VisibleLines()
+	s.HandleKey("j")
+	linkWantOpenerCalls(t, recorder, nil)
+}
+
+func TestExternalClickHTTPAndHTTPSURLs(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		content string
+		width   int
+		x       int
+		y       int
+		want    string
+	}{
+		{
+			name:    "https with query and fragment",
+			content: "[docs](https://example.com/path?a=1&b=2#sec)\n",
+			width:   80,
+			x:       0,
+			y:       0,
+			want:    "https://example.com/path?a=1&b=2#sec",
+		},
+		{
+			name:    "http uppercase scheme",
+			content: "[site](HTTP://example.com)\n",
+			width:   80,
+			x:       0,
+			y:       0,
+			want:    "HTTP://example.com",
+		},
+		{
+			name:    "bare autolink",
+			content: "Visit https://gfm.example/page now\n",
+			width:   80,
+			x:       6,
+			y:       0,
+			want:    "https://gfm.example/page",
+		},
+		{
+			name:    "wrapped external link first fragment",
+			content: "日本語 é [alpha beta](https://example.com/w)\n",
+			width:   14,
+			x:       9,
+			y:       0,
+			want:    "https://example.com/w",
+		},
+		{
+			name:    "wrapped external link second fragment",
+			content: "日本語 é [alpha beta](https://example.com/w)\n",
+			width:   14,
+			x:       0,
+			y:       1,
+			want:    "https://example.com/w",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			recorder := &linkOpenerRecorder{}
+			s := linkNewSession(dir, "README.md", tt.content, tt.width)
+			s.SetExternalOpener(recorder.open)
+			before := s.VisibleLines()
+			s.HandleClick(tt.x, tt.y)
+			linkWantOpenerCalls(t, recorder, []string{tt.want})
+			linkWantUnchanged(t, s, before)
+			if tt.width >= 40 {
+				linkWantStatusContains(t, s, "README.md")
+			}
+			if status := s.StatusLine(); strings.Contains(status, "unsupported") {
+				t.Errorf("StatusLine() = %q, want no error after successful external open", status)
+			}
+		})
+	}
+}
+
+func TestExternalClickLocalPDF(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		dest       string
+		files      []string
+		baseSubdir string
+		wantParts  []string
+	}{
+		{
+			name:      "relative pdf",
+			dest:      "docs/manual.pdf",
+			files:     []string{"docs/manual.pdf"},
+			wantParts: []string{"docs", "manual.pdf"},
+		},
+		{
+			name:      "uppercase PDF extension",
+			dest:      "REPORT.PDF",
+			files:     []string{"REPORT.PDF"},
+			wantParts: []string{"REPORT.PDF"},
+		},
+		{
+			name:       "parent-dir pdf",
+			dest:       "../spec.pdf",
+			files:      []string{"spec.pdf"},
+			baseSubdir: "sub",
+			wantParts:  []string{"spec.pdf"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			for _, file := range tt.files {
+				linkWriteFile(t, filepath.Join(dir, file), "%PDF-1.4\n")
+			}
+			baseDir := dir
+			if tt.baseSubdir != "" {
+				baseDir = filepath.Join(dir, tt.baseSubdir)
+				if err := os.MkdirAll(baseDir, 0o755); err != nil {
+					t.Fatalf("MkdirAll(baseDir) error = %v", err)
+				}
+			}
+
+			recorder := &linkOpenerRecorder{}
+			s := linkNewSession(baseDir, "README.md", fmt.Sprintf("[manual](%s)\n", tt.dest), 80)
+			s.SetExternalOpener(recorder.open)
+			before := s.VisibleLines()
+			s.HandleClick(0, 0)
+			want := filepath.Join(append([]string{dir}, tt.wantParts...)...)
+			linkWantOpenerCalls(t, recorder, []string{want})
+			linkWantUnchanged(t, s, before)
+			linkWantStatusContains(t, s, "README.md")
+		})
+	}
+}
+
+// Chdir mutates process-wide state, so this test must not run in parallel.
+func TestExternalClickLeadingDashPDF(t *testing.T) {
+	dir := t.TempDir()
+	linkWriteFile(t, filepath.Join(dir, "-weird.pdf"), "%PDF-1.4\n")
+	t.Chdir(dir)
+
+	recorder := &linkOpenerRecorder{}
+	s := session.New([]byte("[manual](-weird.pdf)\n"), 80, 6)
+	s.SetDocumentName("README.md")
+	s.SetExternalOpener(recorder.open)
+	before := s.VisibleLines()
+	s.HandleClick(0, 0)
+	linkWantOpenerCalls(t, recorder, []string{"./-weird.pdf"})
+	linkWantUnchanged(t, s, before)
+	linkWantStatusContains(t, s, "README.md")
+}
+
+func TestExternalClickMissingOrDirPDFDoesNotLaunch(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		dest  string
+		isDir bool
+		want  string
+	}{
+		{name: "missing pdf", dest: "nope.pdf", want: "does not exist"},
+		{name: "directory named pdf", dest: "folder.pdf", isDir: true, want: "is a directory"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			if tt.isDir {
+				if err := os.Mkdir(filepath.Join(dir, "folder.pdf"), 0o755); err != nil {
+					t.Fatalf("Mkdir(folder.pdf) error = %v", err)
+				}
+			}
+
+			recorder := &linkOpenerRecorder{}
+			s := linkNewSession(dir, "README.md", fmt.Sprintf("[link](%s)\n", tt.dest), 200)
+			s.SetExternalOpener(recorder.open)
+			before := s.VisibleLines()
+			s.HandleClick(50, 0)
+			linkWantOpenerCalls(t, recorder, nil)
+			linkWantUnchanged(t, s, before)
+			linkWantStatusContains(t, s, "README.md", tt.want)
+		})
+	}
+}
+
+func TestExternalOpenPreservesDocumentPositionAndHistory(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	guide := "# Guide\n\nFiller one\n\n[ext](https://example.com)\n\nTail one\n\nTail two\n\nTail three\n\nTail four\n"
+	linkWriteFile(t, filepath.Join(dir, "guide.md"), guide)
+
+	recorder := &linkOpenerRecorder{}
+	s := linkNewSession(dir, "README.md", "[guide](guide.md)\n", 80)
+	s.SetExternalOpener(recorder.open)
+	s.HandleClick(0, 0)
+	linkWantVisibleContains(t, s, "Guide")
+	linkWantStatusContains(t, s, "guide.md")
+
+	for range 4 {
+		s.HandleKey("j")
+	}
+	before := s.VisibleLines()
+	linkWantVisibleContains(t, s, "ext")
+
+	s.HandleClick(0, 0)
+	linkWantOpenerCalls(t, recorder, []string{"https://example.com"})
+	linkWantUnchanged(t, s, before)
+	linkWantStatusContains(t, s, "guide.md")
+	if status := s.StatusLine(); strings.Contains(status, "viewer") || strings.Contains(status, "unsupported") {
+		t.Errorf("StatusLine() = %q, want no error after successful external open", status)
+	}
+
+	recorder.err = errors.New("viewer exited 3")
+	s.HandleClick(0, 0)
+	linkWantUnchanged(t, s, before)
+	linkWantStatusContains(t, s, "guide.md", "viewer exited 3")
+
+	s.SetExternalOpener(nil)
+	s.HandleClick(0, 0)
+	linkWantOpenerCalls(t, recorder, []string{"https://example.com", "https://example.com"})
+	linkWantUnchanged(t, s, before)
+	linkWantStatusContains(t, s, "guide.md", "external viewer unavailable")
+
+	recorder.err = nil
+	s.SetExternalOpener(recorder.open)
+	s.HandleClick(0, 0)
+	linkWantUnchanged(t, s, before)
+	if status := s.StatusLine(); strings.Contains(status, "unavailable") || strings.Contains(status, "viewer exited") {
+		t.Errorf("StatusLine() = %q, want stale error cleared after successful external open", status)
+	}
+
+	s.HandleKey("h")
+	linkWantVisibleContains(t, s, "guide")
+	linkWantStatusContains(t, s, "README.md")
+
+	s.HandleKey("l")
+	linkWantUnchanged(t, s, before)
+	linkWantStatusContains(t, s, "guide.md")
+}
+
+func TestExternalShellMetacharactersAndControlsSafe(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	recorder := &linkOpenerRecorder{}
+	s := linkNewSession(dir, "README.md", "[cmd](<https://example.com/$(touch pwned);id>)\n", 80)
+	s.SetExternalOpener(recorder.open)
+	s.HandleClick(0, 0)
+	linkWantOpenerCalls(t, recorder, []string{"https://example.com/$(touch pwned);id"})
+	for _, marker := range []string{filepath.Join(dir, "pwned"), "pwned"} {
+		if _, err := os.Stat(marker); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("marker %q stat error = %v, want not exists (shell must not run)", marker, err)
+		}
+	}
+
+	ansiRecorder := &linkOpenerRecorder{err: errors.New("boom \x1b[31mred\x1b[0m\r\nnext")}
+	ansi := linkNewSession(dir, "README.md", "[ansi](https://example.com/a)\n", 80)
+	ansi.SetExternalOpener(ansiRecorder.open)
+	ansi.HandleClick(0, 0)
+	linkWantStatusContains(t, ansi, "boom red next")
+	if status := ansi.StatusLine(); strings.ContainsAny(status, "\x1b\r\n") {
+		t.Errorf("StatusLine() = %q, want no escape, CR, or newline", status)
 	}
 }

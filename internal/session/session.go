@@ -21,20 +21,21 @@ type visit struct {
 }
 
 type Session struct {
-	doc        document
-	layout     layout
-	anchor     lineAnchor
-	docName    string
-	baseDir    string
-	feedback   string
-	visits     []visit
-	width      int
-	height     int
-	offset     int
-	visitIndex int
-	pendingG   bool
-	helpOpen   bool
-	hasAnchor  bool
+	doc          document
+	layout       layout
+	anchor       lineAnchor
+	docName      string
+	baseDir      string
+	feedback     string
+	openExternal func(target string) error
+	visits       []visit
+	width        int
+	height       int
+	offset       int
+	visitIndex   int
+	pendingG     bool
+	helpOpen     bool
+	hasAnchor    bool
 }
 
 func New(content []byte, width, height int) *Session {
@@ -52,6 +53,10 @@ func (s *Session) SetBaseDir(dir string) {
 	s.baseDir = dir
 }
 
+func (s *Session) SetExternalOpener(fn func(target string) error) {
+	s.openExternal = fn
+}
+
 func (s *Session) HandleClick(x, y int) {
 	if s.helpOpen {
 		return
@@ -63,17 +68,40 @@ func (s *Session) HandleClick(x, y int) {
 	if !ok {
 		return
 	}
-	targetPath, err := resolveLocalLink(s.baseDir, dest)
+	resolved, err := resolveLink(s.baseDir, dest)
 	if err != nil {
 		s.feedback = sanitize.Diagnostic(err.Error())
 		return
 	}
+	switch resolved.kind {
+	case linkLocalMarkdown:
+		s.openLocalMarkdown(resolved.target)
+	case linkExternalURL, linkExternalPDF:
+		s.openExternalTarget(resolved.target)
+	default:
+		s.feedback = sanitize.Diagnostic(errUnsupportedDestination.Error())
+	}
+}
+
+func (s *Session) openLocalMarkdown(targetPath string) {
 	content, err := source.LoadFile(targetPath)
 	if err != nil {
 		s.feedback = sanitize.Diagnostic(err.Error())
 		return
 	}
 	s.openDocument(targetPath, content)
+}
+
+func (s *Session) openExternalTarget(target string) {
+	if s.openExternal == nil {
+		s.feedback = "external viewer unavailable"
+		return
+	}
+	if err := s.openExternal(target); err != nil {
+		s.feedback = sanitize.Diagnostic(err.Error())
+		return
+	}
+	s.feedback = ""
 }
 
 func (s *Session) setDocument(content []byte) {
