@@ -106,7 +106,7 @@ func buildLayout(doc document, width int) layout {
 
 	lay := layout{width: width}
 	for i, b := range doc.blocks {
-		if i > 0 {
+		if i > 0 && !b.tight {
 			lay.lines = append(lay.lines, "")
 			lay.anchors = append(lay.anchors, lineAnchor{blockIdx: i, textOffset: -1})
 			lay.links = append(lay.links, nil)
@@ -128,26 +128,43 @@ func buildLayout(doc document, width int) layout {
 func layoutBlock(b block, width int) []laidLine {
 	// Clamp quote depth so availWidth is always >= 1 for width >= 1.
 	effDepth := min(b.quoteDepth, (width-1)/2)
-	availWidth := width - effDepth*2
-	prefix := strings.Repeat(quotePrefix, effDepth)
+	afterQuote := width - effDepth*2
+	quotePfx := strings.Repeat(quotePrefix, effDepth)
+
+	availWidth := afterQuote
+	firstPrefix := quotePfx
+	contPrefix := quotePfx
+	totalPrefixW := effDepth * 2
+	// Drop the list prefix when it would leave no room for text, so
+	// availWidth stays >= 1 in narrow panes.
+	if b.listPrefixW > 0 && b.listPrefixW < afterQuote {
+		availWidth = afterQuote - b.listPrefixW
+		firstPrefix = quotePfx + b.listPrefix
+		contPrefix = quotePfx + b.listContPrefix
+		totalPrefixW = effDepth*2 + b.listPrefixW
+	}
 
 	switch b.kind {
 	case blockHeading:
-		return prefixLaidLines(prefix, effDepth*2, wrapSpans(b.spans, availWidth, b.level))
+		return prefixLaidLines(firstPrefix, contPrefix, totalPrefixW, wrapSpans(b.spans, availWidth, b.level))
 	case blockParagraph:
-		return prefixLaidLines(prefix, effDepth*2, wrapSpans(b.spans, availWidth, 0))
+		return prefixLaidLines(firstPrefix, contPrefix, totalPrefixW, wrapSpans(b.spans, availWidth, 0))
 	case blockSeparator:
-		return []laidLine{{text: prefix + ruleOpen + strings.Repeat("─", availWidth) + sgrReset, textOffset: 0}}
+		return []laidLine{{text: firstPrefix + ruleOpen + strings.Repeat("─", availWidth) + sgrReset, textOffset: 0}}
 	case blockRaw:
-		return layoutRawBlock(prefix, b.rawLines, availWidth)
+		return layoutRawBlock(firstPrefix, contPrefix, b.rawLines, availWidth)
 	default:
 		return nil
 	}
 }
 
-func prefixLaidLines(prefix string, prefixWidth int, wrapped []laidLine) []laidLine {
+func prefixLaidLines(firstPrefix, contPrefix string, prefixWidth int, wrapped []laidLine) []laidLine {
 	out := make([]laidLine, 0, len(wrapped))
-	for _, ll := range wrapped {
+	for i, ll := range wrapped {
+		prefix := contPrefix
+		if i == 0 {
+			prefix = firstPrefix
+		}
 		out = append(out, laidLine{
 			text:       prefix + ll.text,
 			textOffset: ll.textOffset,
@@ -185,11 +202,15 @@ func collectLinkRegions(segs []styledSeg) []linkRegion {
 	return regions
 }
 
-func layoutRawBlock(prefix string, rawLines []string, availWidth int) []laidLine {
+func layoutRawBlock(firstPrefix, contPrefix string, rawLines []string, availWidth int) []laidLine {
 	var out []laidLine
 	offset := 0
 	for _, raw := range rawLines {
 		for _, ll := range wrapRawLine(raw, availWidth, offset) {
+			prefix := contPrefix
+			if len(out) == 0 {
+				prefix = firstPrefix
+			}
 			text := ll.text
 			if prefix != "" || text != "" {
 				text = prefix + text

@@ -1,8 +1,10 @@
 package session
 
 import (
+	"fmt"
 	"strings"
 
+	"github.com/rivo/uniseg"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
@@ -30,11 +32,15 @@ type inlineSpan struct {
 }
 
 type block struct {
-	kind       blockKind
-	level      int
-	quoteDepth int
-	spans      []inlineSpan
-	rawLines   []string
+	kind           blockKind
+	level          int
+	quoteDepth     int
+	listPrefix     string
+	listContPrefix string
+	listPrefixW    int
+	tight          bool
+	spans          []inlineSpan
+	rawLines       []string
 }
 
 type document struct {
@@ -45,6 +51,7 @@ var markdownParser = goldmark.New(
 	goldmark.WithExtensions(
 		extension.Strikethrough,
 		extension.Linkify,
+		extension.TaskList,
 	),
 )
 
@@ -87,6 +94,8 @@ func (e *blockExtractor) extractBlock(child ast.Node, quoteDepth int) {
 			quoteDepth: quoteDepth,
 			spans:      extractInlines(child, e.src),
 		})
+	case *ast.List:
+		e.extractList(n, quoteDepth, 0, false)
 	case *ast.Blockquote:
 		e.extractBlocks(n, quoteDepth+1)
 	case *ast.ThematicBreak:
@@ -100,6 +109,103 @@ func (e *blockExtractor) extractBlock(child ast.Node, quoteDepth int) {
 	default:
 		e.extractUnknownBlock(child, quoteDepth)
 	}
+}
+
+func (e *blockExtractor) extractList(n *ast.List, quoteDepth, indent int, tightParent bool) {
+	// Ordered lists may legitimately start at 0, and the parser always
+	// sets Start for them, so it is used as-is.
+	num := n.Start
+	idx := 0
+	for child := n.FirstChild(); child != nil; child = child.NextSibling() {
+		item, ok := child.(*ast.ListItem)
+		if !ok {
+			continue
+		}
+		rawMarker := "• "
+		if n.IsOrdered() {
+			rawMarker = fmt.Sprintf("%d. ", num)
+			num++
+		}
+		e.extractListItem(n, item, idx, rawMarker, quoteDepth, indent, tightParent)
+		idx++
+	}
+}
+
+type listItemLayout struct {
+	childIndent  int
+	firstPrefix  string
+	firstPrefixW int
+	tightFirst   bool
+}
+
+func (l listItemLayout) apply(b *block, first bool) {
+	if first {
+		b.listPrefix = l.firstPrefix
+		b.listPrefixW = l.firstPrefixW
+		b.listContPrefix = strings.Repeat(" ", l.firstPrefixW)
+		b.tight = l.tightFirst
+		return
+	}
+	if b.listPrefixW > 0 {
+		return
+	}
+	b.listPrefix = strings.Repeat(" ", l.childIndent)
+	b.listContPrefix = b.listPrefix
+	b.listPrefixW = l.childIndent
+	b.tight = false
+}
+
+func (e *blockExtractor) extractListItem(list *ast.List, item *ast.ListItem, idx int, rawMarker string, quoteDepth, indent int, tightParent bool) {
+	markerW := uniseg.StringWidth(rawMarker)
+	taskBox, taskW := listTaskBox(item)
+	layout := listItemLayout{
+		childIndent:  indent + markerW,
+		firstPrefix:  strings.Repeat(" ", indent) + listMarkerOpen + rawMarker + sgrReset + taskBox,
+		firstPrefixW: indent + markerW + taskW,
+		tightFirst:   (idx > 0 && list.IsTight) || (idx == 0 && tightParent),
+	}
+
+	emitted := 0
+	for child := item.FirstChild(); child != nil; child = child.NextSibling() {
+		if nested, ok := child.(*ast.List); ok {
+			before := len(e.blocks)
+			e.extractList(nested, quoteDepth, layout.childIndent, list.IsTight)
+			emitted += len(e.blocks) - before
+			continue
+		}
+		before := len(e.blocks)
+		e.extractBlock(child, quoteDepth)
+		for ; before < len(e.blocks); before++ {
+			layout.apply(&e.blocks[before], emitted == 0)
+			emitted++
+		}
+	}
+	if emitted == 0 {
+		// An empty item has no child block to carry the marker.
+		b := block{kind: blockRaw, quoteDepth: quoteDepth, rawLines: []string{""}}
+		layout.apply(&b, true)
+		e.blocks = append(e.blocks, b)
+	}
+}
+
+func listTaskBox(item *ast.ListItem) (string, int) {
+	first := item.FirstChild()
+	if first == nil {
+		return "", 0
+	}
+	switch first.(type) {
+	case *ast.Paragraph, *ast.TextBlock:
+	default:
+		return "", 0
+	}
+	cb, ok := first.FirstChild().(*extast.TaskCheckBox)
+	if !ok {
+		return "", 0
+	}
+	if cb.IsChecked {
+		return taskCheckedText, taskBoxWidth
+	}
+	return taskUncheckedText, taskBoxWidth
 }
 
 func (e *blockExtractor) extractUnknownBlock(child ast.Node, quoteDepth int) {
@@ -173,6 +279,8 @@ func (e *inlineExtractor) appendInline(child ast.Node, st inlineStyle, dest stri
 		e.appendAutoLink(n, st)
 	case *ast.RawHTML:
 		e.appendRawHTML(n)
+	case *extast.TaskCheckBox:
+		// Rendered once as part of the list item marker, not inline prose.
 	default:
 		e.appendInlines(child, st, dest)
 	}

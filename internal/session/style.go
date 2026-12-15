@@ -22,6 +22,13 @@ const (
 	ruleOpen    = "\x1b[2m"
 )
 
+const (
+	listMarkerOpen    = "\x1b[2m"
+	taskUncheckedText = "\x1b[2m[ ]\x1b[0m "
+	taskCheckedText   = "\x1b[32m[x]\x1b[0m "
+	taskBoxWidth      = 4 // terminal cells for "[ ] " or "[x] "
+)
+
 func headingSGRParams(level int) []string {
 	level = min(6, max(1, level))
 	switch level {
