@@ -11,23 +11,35 @@ import (
 	"github.com/badiwidya/mdr/internal/source"
 )
 
-type Session struct {
+type visit struct {
 	doc       document
-	layout    layout
 	anchor    lineAnchor
 	docName   string
 	baseDir   string
-	feedback  string
-	width     int
-	height    int
 	offset    int
-	pendingG  bool
-	helpOpen  bool
 	hasAnchor bool
 }
 
+type Session struct {
+	doc        document
+	layout     layout
+	anchor     lineAnchor
+	docName    string
+	baseDir    string
+	feedback   string
+	visits     []visit
+	width      int
+	height     int
+	offset     int
+	visitIndex int
+	pendingG   bool
+	helpOpen   bool
+	hasAnchor  bool
+}
+
 func New(content []byte, width, height int) *Session {
-	s := &Session{doc: parseDocument(content)}
+	doc := parseDocument(content)
+	s := &Session{doc: doc, visits: []visit{{doc: doc}}}
 	s.Resize(width, height)
 	return s
 }
@@ -66,6 +78,10 @@ func (s *Session) HandleClick(x, y int) {
 
 func (s *Session) setDocument(content []byte) {
 	s.doc = parseDocument(content)
+	s.rebuildLayout()
+}
+
+func (s *Session) rebuildLayout() {
 	if s.width > 0 {
 		s.layout = buildLayout(s.doc, s.width)
 	} else {
@@ -74,12 +90,76 @@ func (s *Session) setDocument(content []byte) {
 }
 
 func (s *Session) openDocument(targetPath string, content []byte) {
-	s.setDocument(content)
+	s.saveCurrentVisit()
 	clean := filepath.Clean(targetPath)
-	s.docName = sanitize.Diagnostic(filepath.Base(clean))
-	s.baseDir = filepath.Dir(clean)
-	s.offset = 0
-	s.hasAnchor = false
+	next := visit{
+		doc:     parseDocument(content),
+		docName: sanitize.Diagnostic(filepath.Base(clean)),
+		baseDir: filepath.Dir(clean),
+	}
+	s.visits = append(s.visits[:s.visitIndex+1], next)
+	s.visitIndex++
+	s.restoreVisit(next)
+	s.pendingG = false
+	s.feedback = ""
+}
+
+func (s *Session) currentAnchor() (lineAnchor, bool) {
+	if s.hasAnchor {
+		return s.anchor, true
+	}
+	if len(s.layout.anchors) == 0 {
+		return lineAnchor{}, false
+	}
+	return s.layout.anchors[min(s.offset, len(s.layout.anchors)-1)], true
+}
+
+func (s *Session) snapshotVisit() visit {
+	anchor, hasAnchor := s.currentAnchor()
+	return visit{
+		doc:       s.doc,
+		anchor:    anchor,
+		docName:   s.docName,
+		baseDir:   s.baseDir,
+		offset:    s.offset,
+		hasAnchor: hasAnchor,
+	}
+}
+
+func (s *Session) saveCurrentVisit() {
+	s.visits[s.visitIndex] = s.snapshotVisit()
+}
+
+func (s *Session) restoreVisit(v visit) {
+	s.doc = v.doc
+	s.docName = v.docName
+	s.baseDir = v.baseDir
+	s.rebuildLayout()
+	s.anchor = v.anchor
+	s.hasAnchor = v.hasAnchor
+	s.offset = v.offset
+	if s.hasAnchor && len(s.layout.anchors) > 0 {
+		s.offset = s.layout.lineForAnchor(s.anchor)
+	}
+	s.clampOffset()
+}
+
+func (s *Session) goBack() {
+	if s.visitIndex > 0 {
+		s.moveTo(s.visitIndex - 1)
+	}
+}
+
+func (s *Session) goForward() {
+	if s.visitIndex < len(s.visits)-1 {
+		s.moveTo(s.visitIndex + 1)
+	}
+}
+
+func (s *Session) moveTo(target int) {
+	s.saveCurrentVisit()
+	s.visitIndex = target
+	s.restoreVisit(s.visits[s.visitIndex])
 	s.pendingG = false
 	s.feedback = ""
 }
@@ -88,11 +168,14 @@ func (s *Session) Reload(content []byte) {
 	s.setDocument(content)
 	s.hasAnchor = false
 	s.clampOffset()
+	if len(s.visits) > 0 {
+		s.visits[s.visitIndex] = s.snapshotVisit()
+	}
 }
 
 func (s *Session) Resize(width, height int) {
-	if !s.hasAnchor && len(s.layout.anchors) > 0 {
-		s.anchor = s.layout.anchors[min(s.offset, len(s.layout.anchors)-1)]
+	if anchor, ok := s.currentAnchor(); ok {
+		s.anchor = anchor
 		s.hasAnchor = true
 	}
 	s.width = max(0, width)
@@ -256,6 +339,10 @@ func (s *Session) handleReadingKey(key string) bool {
 		s.scrollBy(-s.pageStep())
 	case "G", "shift+g":
 		s.setOffset(s.maxOffset())
+	case "h":
+		s.goBack()
+	case "l":
+		s.goForward()
 	}
 	return false
 }

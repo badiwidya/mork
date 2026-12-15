@@ -74,6 +74,28 @@ func TestModelMouseLeftClickOpensLinkedFile(t *testing.T) {
 	}
 }
 
+func TestModelBackForwardKeys(t *testing.T) {
+	t.Parallel()
+
+	m := mouseLinkModel(t)
+	m = mouseClick(t, m, tea.MouseClickMsg{X: 0, Y: 0, Button: tea.MouseLeft})
+	if content := m.View().Content; !strings.Contains(content, "LinkedTarget") {
+		t.Fatalf("after click View().Content = %q, want containing LinkedTarget", content)
+	}
+
+	updated, cmd := navTUIUpdate(t, m, navTUIKey('h'))
+	navTUIWantNoQuit(t, cmd)
+	if content := updated.View().Content; !strings.Contains(content, "link") || strings.Contains(content, "LinkedTarget") {
+		t.Errorf("after h View().Content = %q, want the original link preview", content)
+	}
+
+	updated, cmd = navTUIUpdate(t, updated, navTUIKey('l'))
+	navTUIWantNoQuit(t, cmd)
+	if content := updated.View().Content; !strings.Contains(content, "LinkedTarget") {
+		t.Errorf("after l View().Content = %q, want containing LinkedTarget", content)
+	}
+}
+
 func TestModelMouseRightClickDoesNotNavigate(t *testing.T) {
 	t.Parallel()
 
