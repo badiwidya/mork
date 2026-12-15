@@ -2,11 +2,13 @@ package session
 
 import (
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/badiwidya/mdr/internal/sanitize"
+	"github.com/badiwidya/mdr/internal/source"
 )
 
 type Session struct {
@@ -38,13 +40,52 @@ func (s *Session) SetBaseDir(dir string) {
 	s.baseDir = dir
 }
 
-func (s *Session) Reload(content []byte) {
+func (s *Session) HandleClick(x, y int) {
+	if s.helpOpen {
+		return
+	}
+	if x < 0 || y < 0 || y >= s.ViewportHeight() {
+		return
+	}
+	dest, ok := s.layout.linkAt(s.offset+y, x)
+	if !ok {
+		return
+	}
+	targetPath, err := resolveLocalLink(s.baseDir, dest)
+	if err != nil {
+		s.feedback = sanitize.Diagnostic(err.Error())
+		return
+	}
+	content, err := source.LoadFile(targetPath)
+	if err != nil {
+		s.feedback = sanitize.Diagnostic(err.Error())
+		return
+	}
+	s.openDocument(targetPath, content)
+}
+
+func (s *Session) setDocument(content []byte) {
 	s.doc = parseDocument(content)
 	if s.width > 0 {
 		s.layout = buildLayout(s.doc, s.width)
 	} else {
 		s.layout = layout{}
 	}
+}
+
+func (s *Session) openDocument(targetPath string, content []byte) {
+	s.setDocument(content)
+	clean := filepath.Clean(targetPath)
+	s.docName = sanitize.Diagnostic(filepath.Base(clean))
+	s.baseDir = filepath.Dir(clean)
+	s.offset = 0
+	s.hasAnchor = false
+	s.pendingG = false
+	s.feedback = ""
+}
+
+func (s *Session) Reload(content []byte) {
+	s.setDocument(content)
 	s.hasAnchor = false
 	s.clampOffset()
 }

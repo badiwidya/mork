@@ -14,15 +14,35 @@ type lineAnchor struct {
 	textOffset int // byte offset in block's logical text; -1 for inter-block blank line before blockIdx
 }
 
+type linkRegion struct {
+	startCol int // inclusive 0-based terminal column
+	endCol   int // exclusive 0-based terminal column
+	dest     string
+}
+
 type laidLine struct {
 	text       string
 	textOffset int
+	links      []linkRegion
 }
 
 type layout struct {
 	width   int
 	lines   []string
 	anchors []lineAnchor
+	links   [][]linkRegion
+}
+
+func (l layout) linkAt(lineIdx, col int) (string, bool) {
+	if lineIdx < 0 || lineIdx >= len(l.links) || col < 0 {
+		return "", false
+	}
+	for _, r := range l.links[lineIdx] {
+		if r.startCol <= col && col < r.endCol {
+			return r.dest, true
+		}
+	}
+	return "", false
 }
 
 func (l layout) lineForAnchor(target lineAnchor) int {
@@ -57,6 +77,7 @@ func (l layout) lineForAnchor(target lineAnchor) int {
 type styledSeg struct {
 	text    string
 	sgrOpen string
+	dest    string
 	offset  int
 }
 
@@ -88,12 +109,15 @@ func buildLayout(doc document, width int) layout {
 		if i > 0 {
 			lay.lines = append(lay.lines, "")
 			lay.anchors = append(lay.anchors, lineAnchor{blockIdx: i, textOffset: -1})
+			lay.links = append(lay.links, nil)
 		}
 		for _, ll := range layoutBlock(b, contentWidth) {
 			if ll.text == "" {
 				lay.lines = append(lay.lines, "")
+				lay.links = append(lay.links, nil)
 			} else {
 				lay.lines = append(lay.lines, margin+ll.text)
+				lay.links = append(lay.links, shiftLinkRegions(ll.links, leftMargin))
 			}
 			lay.anchors = append(lay.anchors, lineAnchor{blockIdx: i, textOffset: ll.textOffset})
 		}
@@ -109,9 +133,9 @@ func layoutBlock(b block, width int) []laidLine {
 
 	switch b.kind {
 	case blockHeading:
-		return prefixLaidLines(prefix, wrapSpans(b.spans, availWidth, b.level))
+		return prefixLaidLines(prefix, effDepth*2, wrapSpans(b.spans, availWidth, b.level))
 	case blockParagraph:
-		return prefixLaidLines(prefix, wrapSpans(b.spans, availWidth, 0))
+		return prefixLaidLines(prefix, effDepth*2, wrapSpans(b.spans, availWidth, 0))
 	case blockSeparator:
 		return []laidLine{{text: prefix + ruleOpen + strings.Repeat("─", availWidth) + sgrReset, textOffset: 0}}
 	case blockRaw:
@@ -121,12 +145,44 @@ func layoutBlock(b block, width int) []laidLine {
 	}
 }
 
-func prefixLaidLines(prefix string, wrapped []laidLine) []laidLine {
+func prefixLaidLines(prefix string, prefixWidth int, wrapped []laidLine) []laidLine {
 	out := make([]laidLine, 0, len(wrapped))
 	for _, ll := range wrapped {
-		out = append(out, laidLine{text: prefix + ll.text, textOffset: ll.textOffset})
+		out = append(out, laidLine{
+			text:       prefix + ll.text,
+			textOffset: ll.textOffset,
+			links:      shiftLinkRegions(ll.links, prefixWidth),
+		})
 	}
 	return out
+}
+
+func shiftLinkRegions(regions []linkRegion, delta int) []linkRegion {
+	if len(regions) == 0 || delta == 0 {
+		return regions
+	}
+	out := make([]linkRegion, len(regions))
+	for i, r := range regions {
+		out[i] = linkRegion{startCol: r.startCol + delta, endCol: r.endCol + delta, dest: r.dest}
+	}
+	return out
+}
+
+func collectLinkRegions(segs []styledSeg) []linkRegion {
+	var regions []linkRegion
+	col := 0
+	for _, seg := range segs {
+		w := uniseg.StringWidth(seg.text)
+		if seg.dest != "" && w > 0 {
+			if n := len(regions); n > 0 && regions[n-1].endCol == col && regions[n-1].dest == seg.dest {
+				regions[n-1].endCol += w
+			} else {
+				regions = append(regions, linkRegion{startCol: col, endCol: col + w, dest: seg.dest})
+			}
+		}
+		col += w
+	}
+	return regions
 }
 
 func layoutRawBlock(prefix string, rawLines []string, availWidth int) []laidLine {
@@ -212,10 +268,10 @@ func (t *tokenizer) addSpan(span inlineSpan, headingLevel int) {
 			t.flushWord()
 			t.tokens = append(t.tokens, wrapToken{
 				kind: tokSpace,
-				segs: []styledSeg{{text: " ", sgrOpen: sgrOpen, offset: t.offset + i}},
+				segs: []styledSeg{{text: " ", sgrOpen: sgrOpen, dest: span.dest, offset: t.offset + i}},
 			})
 		} else {
-			t.word = append(t.word, styledSeg{text: span.text[i:j], sgrOpen: sgrOpen, offset: t.offset + i})
+			t.word = append(t.word, styledSeg{text: span.text[i:j], sgrOpen: sgrOpen, dest: span.dest, offset: t.offset + i})
 		}
 		i = j
 	}
@@ -248,7 +304,7 @@ func (s *wrapState) flushLine(fallbackOffset int) {
 	if len(s.cur) > 0 {
 		lineOffset = s.cur[0].offset
 	}
-	s.lines = append(s.lines, laidLine{text: renderLine(s.cur), textOffset: lineOffset})
+	s.lines = append(s.lines, laidLine{text: renderLine(s.cur), textOffset: lineOffset, links: collectLinkRegions(s.cur)})
 	s.cur, s.curWidth, s.pendingSpace = nil, 0, nil
 }
 
@@ -307,7 +363,7 @@ func (s *wrapState) appendOversized(segs []styledSeg) {
 			if s.curWidth > 0 && s.curWidth+w > s.availWidth {
 				s.flushLine(pos)
 			}
-			s.cur = append(s.cur, styledSeg{text: cluster, sgrOpen: seg.sgrOpen, offset: pos})
+			s.cur = append(s.cur, styledSeg{text: cluster, sgrOpen: seg.sgrOpen, dest: seg.dest, offset: pos})
 			s.curWidth += w
 			pos += len(cluster)
 			rem = rest
@@ -317,7 +373,7 @@ func (s *wrapState) appendOversized(segs []styledSeg) {
 
 func (s *wrapState) finish() []laidLine {
 	if len(s.cur) > 0 {
-		s.lines = append(s.lines, laidLine{text: renderLine(s.cur), textOffset: s.cur[0].offset})
+		s.flushLine(0)
 	}
 	return s.lines
 }

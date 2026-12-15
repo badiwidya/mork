@@ -68,6 +68,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Quit
 		}
 		return m, nil
+	case tea.MouseClickMsg:
+		if msg.Button == tea.MouseLeft {
+			m.session.HandleClick(msg.X, msg.Y)
+		}
+		return m, nil
 	default:
 		return m, nil
 	}
@@ -79,6 +84,7 @@ func (m Model) View() tea.View {
 	if vh == 0 && status == "" {
 		v := tea.NewView("")
 		v.AltScreen = true
+		v.MouseMode = tea.MouseModeCellMotion
 		return v
 	}
 
@@ -93,6 +99,7 @@ func (m Model) View() tea.View {
 
 	v := tea.NewView(strings.Join(rows, "\n"))
 	v.AltScreen = true
+	v.MouseMode = tea.MouseModeCellMotion
 	return v
 }
 
