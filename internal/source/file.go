@@ -20,22 +20,55 @@ var ErrInputTooLarge = errors.New("input exceeds 20 MiB limit")
 
 var ErrIsDirectory = errors.New("path is a directory")
 
-func LoadFile(path string) ([]byte, error) {
-	if path == "" {
-		return nil, errors.New("cannot open file: empty path")
+func LoadTarget(path string) (string, []byte, error) {
+	cleanPath, safePath, info, err := statTarget(path)
+	if err != nil {
+		return "", nil, err
+	}
+	if info.IsDir() {
+		readmePath := filepath.Join(cleanPath, "README.md")
+		data, err := LoadFile(readmePath)
+		if err != nil {
+			return "", nil, err
+		}
+		return readmePath, data, nil
 	}
 
-	cleanPath := filepath.Clean(path)
-	safePath := sanitize.Diagnostic(path)
-
-	info, err := os.Stat(cleanPath)
+	data, err := loadCheckedFile(cleanPath, safePath, info)
 	if err != nil {
-		return nil, wrapOpenError(safePath, err)
+		return "", nil, err
+	}
+	return cleanPath, data, nil
+}
+
+func LoadFile(path string) ([]byte, error) {
+	cleanPath, safePath, info, err := statTarget(path)
+	if err != nil {
+		return nil, err
 	}
 	if err := directoryError(safePath, info); err != nil {
 		return nil, err
 	}
 
+	return loadCheckedFile(cleanPath, safePath, info)
+}
+
+func statTarget(path string) (cleanPath, safePath string, info os.FileInfo, err error) {
+	if path == "" {
+		return "", "", nil, errors.New("cannot open file: empty path")
+	}
+
+	cleanPath = filepath.Clean(path)
+	safePath = sanitize.Diagnostic(path)
+
+	info, err = os.Stat(cleanPath)
+	if err != nil {
+		return "", "", nil, wrapOpenError(safePath, err)
+	}
+	return cleanPath, safePath, info, nil
+}
+
+func loadCheckedFile(cleanPath, safePath string, info os.FileInfo) ([]byte, error) {
 	if ext := filepath.Ext(cleanPath); !strings.EqualFold(ext, ".md") && !strings.EqualFold(ext, ".markdown") {
 		return nil, fmt.Errorf("%w for %q: only .md and .markdown files are supported", ErrUnsupportedFormat, safePath)
 	}
@@ -44,7 +77,7 @@ func LoadFile(path string) ([]byte, error) {
 		return nil, err
 	}
 
-	file, err := os.Open(cleanPath)
+	file, err := os.Open(filepath.Clean(cleanPath))
 	if err != nil {
 		return nil, wrapOpenError(safePath, err)
 	}

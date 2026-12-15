@@ -346,3 +346,61 @@ func TestLoadFileUnknownLengthFIFO(t *testing.T) {
 }
 
 var _ io.Reader = (*infiniteReader)(nil)
+
+func TestLoadTargetFile(t *testing.T) {
+	t.Parallel()
+
+	path := writeTempFile(t, "doc.md", []byte("# Doc\n"))
+	resolved, data, err := source.LoadTarget(path)
+	if err != nil {
+		t.Fatalf("LoadTarget(%q) error = %v, want nil", path, err)
+	}
+	if resolved != path {
+		t.Errorf("LoadTarget(%q) resolved = %q, want %q", path, resolved, path)
+	}
+	if string(data) != "# Doc\n" {
+		t.Errorf("LoadTarget(%q) data = %q, want %q", path, data, "# Doc\n")
+	}
+}
+
+func TestLoadTargetDirectoryWithREADME(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	readme := filepath.Join(dir, "README.md")
+	if err := os.WriteFile(readme, []byte("# Repo\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	resolved, data, err := source.LoadTarget(dir)
+	if err != nil {
+		t.Fatalf("LoadTarget(%q) error = %v, want nil", dir, err)
+	}
+	if resolved != readme {
+		t.Errorf("LoadTarget(%q) resolved = %q, want %q", dir, resolved, readme)
+	}
+	if string(data) != "# Repo\n" {
+		t.Errorf("LoadTarget(%q) data = %q, want %q", dir, data, "# Repo\n")
+	}
+}
+
+func TestLoadTargetDirectoryMissingREADME(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	wantAttempt := filepath.Join(dir, "README.md")
+
+	resolved, data, err := source.LoadTarget(dir)
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("LoadTarget(%q) error = %v, want fs.ErrNotExist", dir, err)
+	}
+	if resolved != "" {
+		t.Errorf("LoadTarget(%q) resolved = %q, want empty", dir, resolved)
+	}
+	if data != nil {
+		t.Errorf("LoadTarget(%q) data = %v, want nil", dir, data)
+	}
+	if !strings.Contains(err.Error(), wantAttempt) {
+		t.Errorf("LoadTarget(%q) error = %q, want attempted path %q", dir, err.Error(), wantAttempt)
+	}
+}

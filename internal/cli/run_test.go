@@ -186,7 +186,6 @@ func TestRunRejectsBadArgsAndFiles(t *testing.T) {
 		name string
 		args func(t *testing.T) []string
 	}{
-		{name: "no args", args: func(t *testing.T) []string { t.Helper(); return nil }},
 		{name: "too many args", args: func(t *testing.T) []string { t.Helper(); return []string{"a.md", "b.md"} }},
 		{name: "missing file", args: func(t *testing.T) []string {
 			t.Helper()
@@ -286,5 +285,174 @@ func TestRunSessionErrors(t *testing.T) {
 				t.Errorf("stdout = %q, want empty", stdout.buf.String())
 			}
 		})
+	}
+}
+
+func TestRunNoPathOpensWorkingDirREADME(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	readme := filepath.Join(dir, "README.md")
+	if err := os.WriteFile(readme, []byte("# Working Dir\n\nHello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	captured := &sessionCapture{}
+	deps, stdout, stderr := testDeps(true, true, captured.runner)
+	deps.Getwd = func() (string, error) { return dir, nil }
+
+	if code := cli.Run(nil, deps); code != 0 {
+		t.Fatalf("Run() = %d, want 0; stderr=%q", code, stderr.String())
+	}
+	if !captured.called {
+		t.Fatalf("RunSession was not called")
+	}
+	if stderr.Len() != 0 {
+		t.Errorf("stderr = %q, want empty", stderr.String())
+	}
+	if stdout.buf.Len() != 0 {
+		t.Errorf("stdout = %q, want empty", stdout.buf.String())
+	}
+	lines := strings.Join(captured.session.VisibleLines(), "\n")
+	if !strings.Contains(lines, "Working Dir") {
+		t.Errorf("VisibleLines = %q, want Working Dir", lines)
+	}
+	if !strings.Contains(captured.session.StatusLine(), "README.md") {
+		t.Errorf("StatusLine() = %q, want README.md", captured.session.StatusLine())
+	}
+}
+
+func TestRunExplicitDirectoryOpensREADME(t *testing.T) {
+	t.Parallel()
+
+	launchDir := t.TempDir()
+	targetDir := filepath.Join(t.TempDir(), "other-repo")
+	if err := os.MkdirAll(targetDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(targetDir, "README.md"), []byte("# Other Repo\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	captured := &sessionCapture{}
+	deps, stdout, stderr := testDeps(true, true, captured.runner)
+	deps.Getwd = func() (string, error) { return launchDir, nil }
+
+	if code := cli.Run([]string{targetDir}, deps); code != 0 {
+		t.Fatalf("Run() = %d, want 0; stderr=%q", code, stderr.String())
+	}
+	if !captured.called {
+		t.Fatalf("RunSession was not called")
+	}
+	if stderr.Len() != 0 {
+		t.Errorf("stderr = %q, want empty", stderr.String())
+	}
+	if stdout.buf.Len() != 0 {
+		t.Errorf("stdout = %q, want empty", stdout.buf.String())
+	}
+	lines := strings.Join(captured.session.VisibleLines(), "\n")
+	if !strings.Contains(lines, "Other Repo") {
+		t.Errorf("VisibleLines = %q, want Other Repo", lines)
+	}
+	status := captured.session.StatusLine()
+	if !strings.Contains(status, "README.md") || strings.Contains(status, "other-repo") {
+		t.Errorf("StatusLine() = %q, want README.md basename only", status)
+	}
+}
+
+func TestRunMissingREADMEReportsAttemptedLocation(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		args func(dir string) []string
+	}{
+		{name: "working directory", args: func(_ string) []string { return nil }},
+		{name: "explicit directory", args: func(dir string) []string { return []string{dir} }},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			wantAttempt := filepath.Join(dir, "README.md")
+			captured := &sessionCapture{}
+			deps, stdout, stderr := testDeps(true, true, captured.runner)
+			deps.Getwd = func() (string, error) { return dir, nil }
+
+			if code := cli.Run(tt.args(dir), deps); code != 1 {
+				t.Fatalf("Run() = %d, want 1", code)
+			}
+			if captured.called {
+				t.Errorf("RunSession called, want not called")
+			}
+			if stdout.buf.Len() != 0 {
+				t.Errorf("stdout = %q, want empty", stdout.buf.String())
+			}
+			if !strings.Contains(stderr.String(), wantAttempt) {
+				t.Errorf("stderr = %q, want attempted location %q", stderr.String(), wantAttempt)
+			}
+		})
+	}
+}
+
+func TestRunHelpAndVersionWithoutTerminal(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		arg      string
+		contains []string
+	}{
+		{name: "long help", arg: "--help", contains: []string{"usage:", "mdr", "--help", "--version"}},
+		{name: "short help", arg: "-h", contains: []string{"usage:", "mdr", "--help", "--version"}},
+		{name: "version", arg: "--version", contains: []string{"mdr"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			captured := &sessionCapture{}
+			deps, stdout, stderr := testDeps(false, false, captured.runner)
+			deps.Getwd = func() (string, error) { return "", errors.New("no working dir") }
+
+			if code := cli.Run([]string{tt.arg}, deps); code != 0 {
+				t.Fatalf("Run(%q) = %d, want 0; stderr=%q", tt.arg, code, stderr.String())
+			}
+			if captured.called {
+				t.Errorf("RunSession called, want not called")
+			}
+			if stderr.Len() != 0 {
+				t.Errorf("stderr = %q, want empty", stderr.String())
+			}
+			out := stdout.buf.String()
+			for _, want := range tt.contains {
+				if !strings.Contains(out, want) {
+					t.Errorf("stdout = %q, want containing %q", out, want)
+				}
+			}
+		})
+	}
+}
+
+func TestRunRejectsUnknownFlag(t *testing.T) {
+	t.Parallel()
+
+	captured := &sessionCapture{}
+	deps, stdout, stderr := testDeps(true, true, captured.runner)
+
+	if code := cli.Run([]string{"--unknown"}, deps); code != 1 {
+		t.Fatalf("Run(--unknown) = %d, want 1", code)
+	}
+	if captured.called {
+		t.Errorf("RunSession called, want not called")
+	}
+	if stdout.buf.Len() != 0 {
+		t.Errorf("stdout = %q, want empty", stdout.buf.String())
+	}
+	if stderr.Len() == 0 {
+		t.Errorf("stderr empty, want error message")
 	}
 }

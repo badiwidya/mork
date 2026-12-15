@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-func buildBinary(t *testing.T) string {
+func buildBinary(t *testing.T, extraBuildArgs ...string) string {
 	t.Helper()
 
 	wd, err := os.Getwd()
@@ -20,7 +20,12 @@ func buildBinary(t *testing.T) string {
 	root := filepath.Join(wd, "..", "..")
 	bin := filepath.Join(t.TempDir(), "mdr")
 
-	cmd := exec.CommandContext(t.Context(), "go", "build", "-o", bin, "./cmd/mdr")
+	args := make([]string, 0, 4+len(extraBuildArgs))
+	args = append(args, "build")
+	args = append(args, extraBuildArgs...)
+	args = append(args, "-o", bin, "./cmd/mdr")
+
+	cmd := exec.CommandContext(t.Context(), "go", args...)
 	cmd.Dir = root
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("go build: %v\n%s", err, out)
@@ -66,5 +71,37 @@ func TestBinaryNonInteractiveStdoutClean(t *testing.T) {
 	}
 	if !strings.Contains(stderr, "interactive terminal") {
 		t.Errorf("stderr = %q, want interactive terminal explanation", stderr)
+	}
+}
+
+func TestBinaryHelpAndVersionWithoutTerminal(t *testing.T) {
+	t.Parallel()
+
+	bin := buildBinary(t, "-ldflags", "-X github.com/badiwidya/mdr/internal/cli.Version=v1.2.3")
+
+	tests := []struct {
+		name string
+		arg  string
+		want string
+	}{
+		{name: "help", arg: "--help", want: "usage: mdr"},
+		{name: "version", arg: "--version", want: "mdr v1.2.3"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			stdout, stderr, code := runBinary(t, bin, tt.arg)
+			if code != 0 {
+				t.Fatalf("exit code = %d, want 0; stderr=%q", code, stderr)
+			}
+			if stderr != "" {
+				t.Errorf("stderr = %q, want empty", stderr)
+			}
+			if !strings.Contains(stdout, tt.want) {
+				t.Errorf("stdout = %q, want containing %q", stdout, tt.want)
+			}
+		})
 	}
 }
