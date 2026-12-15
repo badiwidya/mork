@@ -5,6 +5,7 @@ go 1.27.4
 require (
 	charm.land/bubbletea/v2 v2.3.0
 	github.com/charmbracelet/x/term v0.2.2
+	github.com/yuin/goldmark v1.8.7
 )
 
 require (

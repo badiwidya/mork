@@ -12,7 +12,7 @@ func TestSessionFirstViewport(t *testing.T) {
 	t.Parallel()
 
 	s := session.New([]byte("# Title\n\nLine 1\nLine 2\nLine 3\n"), 20, 4)
-	want := []string{"# Title", "", "Line 1"}
+	want := []string{"\x1b[1;4;36mTitle\x1b[0m", "", "Line 1 Line 2 Line 3"}
 	if got := s.VisibleLines(); !reflect.DeepEqual(got, want) {
 		t.Errorf("VisibleLines() = %q, want %q", got, want)
 	}
@@ -83,14 +83,17 @@ func TestSessionSanitizesContent(t *testing.T) {
 	t.Parallel()
 
 	s := session.New([]byte("\x1b[2J# Safe\x1b]0;evil\x07\nBody\x07\r\n"), 40, 5)
-	want := []string{"# Safe", "Body"}
+	want := []string{"\x1b[1;4;36mSafe\x1b[0m", "", "Body"}
 	got := s.VisibleLines()
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("VisibleLines() = %q, want %q", got, want)
 	}
 	for _, line := range got {
-		if strings.ContainsAny(line, "\x1b\x07") {
-			t.Errorf("VisibleLines() contains escape/control in %q", line)
+		if strings.ContainsRune(line, '\x07') || strings.Contains(line, "\x1b[2J") || strings.Contains(line, "\x1b]0;") {
+			t.Errorf("VisibleLines() contains smuggled escape/control in %q", line)
 		}
+	}
+	if strings.ContainsRune(got[2], '\x1b') {
+		t.Errorf("plain Body line %q contains escape", got[2])
 	}
 }

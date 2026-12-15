@@ -98,7 +98,7 @@ func TestRunOpensExplicitMarkdownFile(t *testing.T) {
 		t.Errorf("stdout = %q, want empty (stub writes nothing)", stdout.buf.String())
 	}
 	lines := strings.Join(captured.session.VisibleLines(), "\n")
-	if !strings.Contains(lines, "# Hi") || !strings.Contains(lines, "Body text") {
+	if !strings.Contains(lines, "Hi") || !strings.Contains(lines, "Body text") {
 		t.Errorf("VisibleLines = %q, want document text", lines)
 	}
 }
