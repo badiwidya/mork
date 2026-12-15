@@ -27,7 +27,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.session.Resize(msg.Width, msg.Height)
 		return m, nil
 	case tea.KeyPressMsg:
-		if msg.String() == "q" || msg.String() == "ctrl+c" {
+		key := msg.String()
+		if key == "ctrl+c" {
+			return m, tea.Quit
+		}
+		if m.session.HandleKey(key) {
 			return m, tea.Quit
 		}
 		return m, nil
@@ -37,7 +41,24 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) View() tea.View {
-	v := tea.NewView(strings.Join(m.session.VisibleLines(), "\n"))
+	vh := m.session.ViewportHeight()
+	status := m.session.StatusLine()
+	if vh == 0 && status == "" {
+		v := tea.NewView("")
+		v.AltScreen = true
+		return v
+	}
+
+	rows := make([]string, 0, vh+1)
+	rows = append(rows, m.session.VisibleLines()...)
+	for len(rows) < vh {
+		rows = append(rows, "")
+	}
+	if status != "" {
+		rows = append(rows, "\x1b[7m"+status+"\x1b[0m")
+	}
+
+	v := tea.NewView(strings.Join(rows, "\n"))
 	v.AltScreen = true
 	return v
 }

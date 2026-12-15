@@ -68,8 +68,24 @@ func TestModelViewUsesAltScreen(t *testing.T) {
 	if !view.AltScreen {
 		t.Errorf("View().AltScreen = false, want true")
 	}
-	if view.Content != "# Heading\nBody" {
-		t.Errorf("View().Content = %q, want %q", view.Content, "# Heading\nBody")
+	lines := strings.Split(view.Content, "\n")
+	if len(lines) != 4 {
+		t.Fatalf("View().Content lines = %d, want 4: %q", len(lines), view.Content)
+	}
+	if !strings.Contains(lines[0], "Heading") {
+		t.Errorf("lines[0] = %q, want containing Heading", lines[0])
+	}
+	if !strings.Contains(lines[1], "Body") {
+		t.Errorf("lines[1] = %q, want containing Body", lines[1])
+	}
+	if lines[2] != "" {
+		t.Errorf("lines[2] = %q, want empty padding row", lines[2])
+	}
+	if !strings.HasPrefix(lines[3], "\x1b[7m") || !strings.HasSuffix(lines[3], "\x1b[0m") {
+		t.Errorf("lines[3] = %q, want reverse-video status line", lines[3])
+	}
+	if !strings.Contains(lines[3], "All") {
+		t.Errorf("lines[3] = %q, want containing All", lines[3])
 	}
 }
 

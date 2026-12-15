@@ -11,7 +11,7 @@ import (
 func TestSessionFirstViewport(t *testing.T) {
 	t.Parallel()
 
-	s := session.New([]byte("# Title\n\nLine 1\nLine 2\nLine 3\n"), 20, 3)
+	s := session.New([]byte("# Title\n\nLine 1\nLine 2\nLine 3\n"), 20, 4)
 	want := []string{"# Title", "", "Line 1"}
 	if got := s.VisibleLines(); !reflect.DeepEqual(got, want) {
 		t.Errorf("VisibleLines() = %q, want %q", got, want)
@@ -21,7 +21,7 @@ func TestSessionFirstViewport(t *testing.T) {
 func TestSessionWrapsLongLines(t *testing.T) {
 	t.Parallel()
 
-	s := session.New([]byte("abcdefghij"), 4, 2)
+	s := session.New([]byte("abcdefghij"), 4, 3)
 	want := []string{"abcd", "efgh"}
 	if got := s.VisibleLines(); !reflect.DeepEqual(got, want) {
 		t.Errorf("VisibleLines() = %q, want %q", got, want)
@@ -31,7 +31,7 @@ func TestSessionWrapsLongLines(t *testing.T) {
 func TestSessionWidthOne(t *testing.T) {
 	t.Parallel()
 
-	s := session.New([]byte("abcd"), 1, 4)
+	s := session.New([]byte("abcd"), 1, 5)
 	want := []string{"a", "b", "c", "d"}
 	if got := s.VisibleLines(); !reflect.DeepEqual(got, want) {
 		t.Errorf("VisibleLines() = %q, want %q", got, want)
@@ -51,21 +51,26 @@ func TestSessionResizeAndEmpty(t *testing.T) {
 		t.Errorf("zero-size VisibleLines() = %q, want nil", got)
 	}
 
-	s.Resize(10, 2)
+	s.Resize(10, 3)
 	want := []string{"abcdefghij", "klm"}
 	if got := s.VisibleLines(); !reflect.DeepEqual(got, want) {
-		t.Errorf("after Resize(10,2) VisibleLines() = %q, want %q", got, want)
+		t.Errorf("after Resize(10,3) VisibleLines() = %q, want %q", got, want)
+	}
+
+	s.Resize(10, 2)
+	if got := s.VisibleLines(); !reflect.DeepEqual(got, []string{"abcdefghij"}) {
+		t.Errorf("after Resize(10,2) VisibleLines() = %q, want [abcdefghij]", got)
 	}
 
 	s.Resize(10, 1)
-	if got := s.VisibleLines(); !reflect.DeepEqual(got, []string{"abcdefghij"}) {
-		t.Errorf("after Resize(10,1) VisibleLines() = %q, want [abcdefghij]", got)
+	if got := s.VisibleLines(); got != nil {
+		t.Errorf("after Resize(10,1) VisibleLines() = %q, want nil", got)
 	}
 
-	s.Resize(4, 3)
+	s.Resize(4, 4)
 	want = []string{"abcd", "efgh", "ij"}
 	if got := s.VisibleLines(); !reflect.DeepEqual(got, want) {
-		t.Errorf("after Resize(4,3) VisibleLines() = %q, want %q", got, want)
+		t.Errorf("after Resize(4,4) VisibleLines() = %q, want %q", got, want)
 	}
 
 	s.Resize(-1, -1)

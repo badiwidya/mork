@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/term"
@@ -57,6 +58,7 @@ func Run(args []string, deps Deps) int {
 	}
 
 	sess := session.New(content, 0, 0)
+	sess.SetDocumentName(filepath.Base(filepath.Clean(args[0])))
 	if err := deps.RunSession(sess, deps.Stdin, deps.Stdout); err != nil {
 		if errors.Is(err, tea.ErrInterrupted) {
 			return 1
