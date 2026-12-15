@@ -9,6 +9,7 @@ import (
 
 	"github.com/badiwidya/mdr/internal/cli"
 	"github.com/badiwidya/mdr/internal/session"
+	"github.com/badiwidya/mdr/internal/tui"
 )
 
 type runNameCapture struct {
@@ -16,7 +17,7 @@ type runNameCapture struct {
 	session *session.Session
 }
 
-func (c *runNameCapture) runner(s *session.Session, _ io.Reader, _ io.Writer) error {
+func (c *runNameCapture) runner(s *session.Session, _ io.Reader, _ io.Writer, _ ...tui.Option) error {
 	c.called = true
 	c.session = s
 	s.Resize(40, 6)

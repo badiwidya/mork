@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -15,9 +16,10 @@ import (
 	"github.com/badiwidya/mdr/internal/session"
 	"github.com/badiwidya/mdr/internal/source"
 	"github.com/badiwidya/mdr/internal/tui"
+	"github.com/badiwidya/mdr/internal/watch"
 )
 
-type Runner func(s *session.Session, input io.Reader, output io.Writer) error
+type Runner func(s *session.Session, input io.Reader, output io.Writer, opts ...tui.Option) error
 
 type Deps struct {
 	Stdin      io.Reader
@@ -89,10 +91,19 @@ func Run(args []string, deps Deps) int {
 		return 1
 	}
 
+	var runOpts []tui.Option
+	if doc.watchPath != "" {
+		watchCtx, cancelWatch := context.WithCancel(context.Background())
+		defer cancelWatch()
+		if reloads, err := watch.File(watchCtx, doc.watchPath); err == nil {
+			runOpts = append(runOpts, tui.WithReloads(reloads))
+		}
+	}
+
 	sess := session.New(doc.content, 0, 0)
 	sess.SetDocumentName(doc.name)
 	sess.SetBaseDir(doc.baseDir)
-	if err := deps.RunSession(sess, inputReader, deps.Stdout); err != nil {
+	if err := deps.RunSession(sess, inputReader, deps.Stdout, runOpts...); err != nil {
 		if errors.Is(err, tea.ErrInterrupted) {
 			return 1
 		}
@@ -103,9 +114,10 @@ func Run(args []string, deps Deps) int {
 }
 
 type loadedInput struct {
-	name    string
-	baseDir string
-	content []byte
+	name      string
+	baseDir   string
+	watchPath string
+	content   []byte
 }
 
 func openControllingTTY(openTTY func() (io.ReadCloser, error), isTerminal func(fd uintptr) bool) (io.ReadCloser, error) {
@@ -155,9 +167,10 @@ func loadTargetInput(target string) (loadedInput, error) {
 	}
 	clean := filepath.Clean(targetPath)
 	return loadedInput{
-		name:    filepath.Base(clean),
-		baseDir: filepath.Dir(clean),
-		content: content,
+		name:      filepath.Base(clean),
+		baseDir:   filepath.Dir(clean),
+		watchPath: clean,
+		content:   content,
 	}, nil
 }
 

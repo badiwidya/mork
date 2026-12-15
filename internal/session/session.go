@@ -38,6 +38,17 @@ func (s *Session) SetBaseDir(dir string) {
 	s.baseDir = dir
 }
 
+func (s *Session) Reload(content []byte) {
+	s.doc = parseDocument(content)
+	if s.width > 0 {
+		s.layout = buildLayout(s.doc, s.width)
+	} else {
+		s.layout = layout{}
+	}
+	s.hasAnchor = false
+	s.clampOffset()
+}
+
 func (s *Session) Resize(width, height int) {
 	if !s.hasAnchor && len(s.layout.anchors) > 0 {
 		s.anchor = s.layout.anchors[min(s.offset, len(s.layout.anchors)-1)]

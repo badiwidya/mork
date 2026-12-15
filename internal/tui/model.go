@@ -9,20 +9,53 @@ import (
 	"github.com/badiwidya/mdr/internal/session"
 )
 
-type Model struct {
-	session *session.Session
+type reloadMsg struct {
+	content []byte
 }
 
-func NewModel(s *session.Session) Model {
-	return Model{session: s}
+type Option func(*Model)
+
+func WithReloads(ch <-chan []byte) Option {
+	return func(m *Model) {
+		m.reloads = ch
+	}
+}
+
+type Model struct {
+	session *session.Session
+	reloads <-chan []byte
+}
+
+func NewModel(s *session.Session, opts ...Option) Model {
+	m := Model{session: s}
+	for _, opt := range opts {
+		opt(&m)
+	}
+	return m
 }
 
 func (m Model) Init() tea.Cmd {
-	return nil
+	return waitReloadCmd(m.reloads)
+}
+
+func waitReloadCmd(ch <-chan []byte) tea.Cmd {
+	if ch == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		content, ok := <-ch
+		if !ok {
+			return nil
+		}
+		return reloadMsg{content: content}
+	}
 }
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case reloadMsg:
+		m.session.Reload(msg.content)
+		return m, waitReloadCmd(m.reloads)
 	case tea.WindowSizeMsg:
 		m.session.Resize(msg.Width, msg.Height)
 		return m, nil
@@ -63,7 +96,7 @@ func (m Model) View() tea.View {
 	return v
 }
 
-func Run(s *session.Session, input io.Reader, output io.Writer) error {
-	_, err := tea.NewProgram(NewModel(s), tea.WithInput(input), tea.WithOutput(output)).Run()
+func Run(s *session.Session, input io.Reader, output io.Writer, opts ...Option) error {
+	_, err := tea.NewProgram(NewModel(s, opts...), tea.WithInput(input), tea.WithOutput(output)).Run()
 	return err
 }

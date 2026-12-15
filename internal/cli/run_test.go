@@ -38,11 +38,13 @@ func (f *fakeStream) Fd() uintptr                 { return f.fd }
 type sessionCapture struct {
 	called  bool
 	session *session.Session
+	opts    []tui.Option
 }
 
-func (c *sessionCapture) runner(s *session.Session, _ io.Reader, _ io.Writer) error {
+func (c *sessionCapture) runner(s *session.Session, _ io.Reader, _ io.Writer, opts ...tui.Option) error {
 	c.called = true
 	c.session = s
+	c.opts = opts
 	s.Resize(40, 5)
 	return nil
 }
@@ -275,7 +277,7 @@ func TestRunSessionErrors(t *testing.T) {
 			t.Parallel()
 
 			path := writeDoc(t, "doc.md", "# Hi\n")
-			runner := func(_ *session.Session, _ io.Reader, _ io.Writer) error { return tt.runErr }
+			runner := func(_ *session.Session, _ io.Reader, _ io.Writer, _ ...tui.Option) error { return tt.runErr }
 			deps, stdout, stderr := testDeps(true, true, runner)
 
 			if code := cli.Run([]string{path}, deps); code != 1 {
@@ -502,7 +504,7 @@ func TestRunPipedStdinTakesPrecedenceOverREADMEAndOpensAfterEOF(t *testing.T) {
 	deps, tty, _, stderr = pipedTestDeps(
 		pr,
 		func() (string, error) { return dir, nil },
-		func(s *session.Session, input io.Reader, _ io.Writer) error {
+		func(s *session.Session, input io.Reader, _ io.Writer, _ ...tui.Option) error {
 			if input != tty {
 				return errors.New("expected controlling terminal input")
 			}
@@ -720,4 +722,114 @@ func TestRunPipedStdinRequiresControllingTerminalAndTerminalOutput(t *testing.T)
 			}
 		})
 	}
+}
+
+func TestRunHotReload(t *testing.T) {
+	t.Parallel()
+
+	t.Run("active file enables hot reload by default", func(t *testing.T) {
+		t.Parallel()
+
+		path := writeDoc(t, "doc.md", "# V1\n")
+		type hotReloadStart struct {
+			model tui.Model
+			opts  []tui.Option
+		}
+		started := make(chan hotReloadStart, 1)
+		release := make(chan struct{})
+		runner := func(s *session.Session, _ io.Reader, _ io.Writer, opts ...tui.Option) error {
+			s.Resize(40, 5)
+			started <- hotReloadStart{model: tui.NewModel(s, opts...), opts: opts}
+			<-release
+			return nil
+		}
+		deps, _, stderr := testDeps(true, true, runner)
+
+		codeCh := make(chan int, 1)
+		go func() {
+			codeCh <- cli.Run([]string{path}, deps)
+		}()
+
+		var start hotReloadStart
+		select {
+		case start = <-started:
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for runner to start")
+		}
+		if len(start.opts) != 1 {
+			t.Fatalf("runner opts = %d, want 1 reload option", len(start.opts))
+		}
+		if before := start.model.View().Content; !strings.Contains(before, "V1") {
+			t.Fatalf("View() before reload = %q, want containing V1", before)
+		}
+
+		if err := os.WriteFile(path, []byte("# V2\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		cmd := start.model.Init()
+		if cmd == nil {
+			t.Fatal("Init() = nil, want reload wait command")
+		}
+		msgCh := make(chan tea.Msg, 1)
+		go func() {
+			msgCh <- cmd()
+		}()
+		var msg tea.Msg
+		select {
+		case msg = <-msgCh:
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for hot reload")
+		}
+		if msg == nil {
+			t.Fatal("reload cmd() = nil, want reload message")
+		}
+
+		updated, next := start.model.Update(msg)
+		if next == nil {
+			t.Fatal("Update(reload) cmd = nil, want next reload wait command")
+		}
+		updatedModel, ok := updated.(tui.Model)
+		if !ok {
+			t.Fatalf("Update returned %T, want tui.Model", updated)
+		}
+		if after := updatedModel.View().Content; !strings.Contains(after, "V2") {
+			t.Errorf("View() after reload = %q, want containing V2", after)
+		}
+
+		close(release)
+		select {
+		case code := <-codeCh:
+			if code != 0 {
+				t.Fatalf("Run() = %d, want 0; stderr=%q", code, stderr.String())
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for Run to return")
+		}
+	})
+
+	t.Run("piped stdin passes no reload option", func(t *testing.T) {
+		t.Parallel()
+
+		stdin := &fakeStream{fd: stdinFd}
+		if _, err := stdin.buf.WriteString("# Piped\n"); err != nil {
+			t.Fatal(err)
+		}
+		captured := &sessionCapture{}
+		deps, _, _, stderr := pipedTestDeps(stdin, func() (string, error) { return t.TempDir(), nil }, captured.runner)
+
+		if code := cli.Run(nil, deps); code != 0 {
+			t.Fatalf("Run() = %d, want 0; stderr=%q", code, stderr.String())
+		}
+		if !captured.called {
+			t.Fatal("RunSession was not called")
+		}
+		if len(captured.opts) != 0 {
+			t.Errorf("runner opts = %d, want 0 for piped stdin snapshot", len(captured.opts))
+		}
+		lines := strings.Join(captured.session.VisibleLines(), "\n")
+		if !strings.Contains(lines, "Piped") {
+			t.Errorf("VisibleLines = %q, want Piped", lines)
+		}
+	})
 }
