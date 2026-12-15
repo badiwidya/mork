@@ -107,7 +107,9 @@ func TestOpenerPassesArgWithoutShellAndIsolatesOutput(t *testing.T) {
 
 	t.Run("foreground viewer exceeds grace period", func(t *testing.T) {
 		dir := t.TempDir()
-		writeFakeLauncher(t, dir, "#!/bin/sh\nsleep 1\n")
+		finishedPath := filepath.Join(dir, "finished.txt")
+		script := fmt.Sprintf("#!/bin/sh\nsleep 1\nprintf done > %q\n", finishedPath)
+		writeFakeLauncher(t, dir, script)
 		t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 		start := time.Now()
@@ -116,6 +118,18 @@ func TestOpenerPassesArgWithoutShellAndIsolatesOutput(t *testing.T) {
 		}
 		if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
 			t.Errorf("openWithGrace() took %v, want prompt return after grace period", elapsed)
+		}
+
+		// The grace window must not kill the viewer: it runs to completion.
+		deadline := time.Now().Add(3 * time.Second)
+		for {
+			if _, err := os.Stat(finishedPath); err == nil {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("foreground viewer did not finish after grace period, want it left running")
+			}
+			time.Sleep(10 * time.Millisecond)
 		}
 	})
 }
