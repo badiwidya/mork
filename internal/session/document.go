@@ -95,7 +95,7 @@ func (e *blockExtractor) extractBlock(child ast.Node, quoteDepth int) {
 			spans:      extractInlines(child, e.src),
 		})
 	case *ast.List:
-		e.extractList(n, quoteDepth, 0, false)
+		e.extractList(n, listContext{quoteDepth: quoteDepth})
 	case *ast.Blockquote:
 		e.extractBlocks(n, quoteDepth+1)
 	case *ast.ThematicBreak:
@@ -111,7 +111,13 @@ func (e *blockExtractor) extractBlock(child ast.Node, quoteDepth int) {
 	}
 }
 
-func (e *blockExtractor) extractList(n *ast.List, quoteDepth, indent int, tightParent bool) {
+type listContext struct {
+	quoteDepth  int
+	indent      int
+	tightParent bool
+}
+
+func (e *blockExtractor) extractList(n *ast.List, ctx listContext) {
 	// Ordered lists may legitimately start at 0, and the parser always
 	// sets Start for them, so it is used as-is.
 	num := n.Start
@@ -126,7 +132,7 @@ func (e *blockExtractor) extractList(n *ast.List, quoteDepth, indent int, tightP
 			rawMarker = fmt.Sprintf("%d. ", num)
 			num++
 		}
-		e.extractListItem(n, item, idx, rawMarker, quoteDepth, indent, tightParent)
+		e.extractListItem(n, item, idx, rawMarker, ctx)
 		idx++
 	}
 }
@@ -168,37 +174,37 @@ func (l listItemLayout) apply(b *block, first bool) {
 	b.tight = false
 }
 
-func (e *blockExtractor) extractListItem(list *ast.List, item *ast.ListItem, idx int, rawMarker string, quoteDepth, indent int, tightParent bool) {
+func (e *blockExtractor) extractListItem(list *ast.List, item *ast.ListItem, idx int, rawMarker string, ctx listContext) {
 	markerW := uniseg.StringWidth(rawMarker)
 	taskBox, taskW := listTaskBox(item)
 	layout := listItemLayout{
-		childIndent:  indent + markerW,
-		firstPrefix:  strings.Repeat(" ", indent) + listMarkerOpen + rawMarker + sgrReset + taskBox,
-		firstPrefixW: indent + markerW + taskW,
-		tightFirst:   (idx > 0 && list.IsTight) || (idx == 0 && tightParent),
+		childIndent:  ctx.indent + markerW,
+		firstPrefix:  strings.Repeat(" ", ctx.indent) + listMarkerOpen + rawMarker + sgrReset + taskBox,
+		firstPrefixW: ctx.indent + markerW + taskW,
+		tightFirst:   (idx > 0 && list.IsTight) || (idx == 0 && ctx.tightParent),
 	}
 
 	emitted := 0
 	for child := item.FirstChild(); child != nil; child = child.NextSibling() {
 		if nested, ok := child.(*ast.List); ok {
 			if emitted == 0 {
-				e.appendMarkerOnlyBlock(layout, quoteDepth)
+				e.appendMarkerOnlyBlock(layout, ctx.quoteDepth)
 				emitted++
 			}
 			before := len(e.blocks)
-			e.extractList(nested, quoteDepth, layout.childIndent, list.IsTight)
+			e.extractList(nested, listContext{quoteDepth: ctx.quoteDepth, indent: layout.childIndent, tightParent: list.IsTight})
 			emitted += len(e.blocks) - before
 			continue
 		}
 		before := len(e.blocks)
-		e.extractBlock(child, quoteDepth)
+		e.extractBlock(child, ctx.quoteDepth)
 		for ; before < len(e.blocks); before++ {
 			layout.apply(&e.blocks[before], emitted == 0)
 			emitted++
 		}
 	}
 	if emitted == 0 {
-		e.appendMarkerOnlyBlock(layout, quoteDepth)
+		e.appendMarkerOnlyBlock(layout, ctx.quoteDepth)
 	}
 }
 
