@@ -140,13 +140,26 @@ type listItemLayout struct {
 
 func (l listItemLayout) apply(b *block, first bool) {
 	if first {
-		b.listPrefix = l.firstPrefix
-		b.listPrefixW = l.firstPrefixW
-		b.listContPrefix = strings.Repeat(" ", l.firstPrefixW)
+		if b.listPrefixW > 0 {
+			// The block came from a nested structure (e.g. a list inside
+			// a leading blockquote); keep its prefix after this marker.
+			b.listPrefix = l.firstPrefix + b.listPrefix
+			b.listContPrefix = strings.Repeat(" ", l.firstPrefixW) + b.listContPrefix
+			b.listPrefixW += l.firstPrefixW
+		} else {
+			b.listPrefix = l.firstPrefix
+			b.listContPrefix = strings.Repeat(" ", l.firstPrefixW)
+			b.listPrefixW = l.firstPrefixW
+		}
 		b.tight = l.tightFirst
 		return
 	}
 	if b.listPrefixW > 0 {
+		// Keep the inner prefix, offset by this item's text column.
+		indent := strings.Repeat(" ", l.childIndent)
+		b.listPrefix = indent + b.listPrefix
+		b.listContPrefix = indent + b.listContPrefix
+		b.listPrefixW += l.childIndent
 		return
 	}
 	b.listPrefix = strings.Repeat(" ", l.childIndent)
@@ -168,6 +181,10 @@ func (e *blockExtractor) extractListItem(list *ast.List, item *ast.ListItem, idx
 	emitted := 0
 	for child := item.FirstChild(); child != nil; child = child.NextSibling() {
 		if nested, ok := child.(*ast.List); ok {
+			if emitted == 0 {
+				e.appendMarkerOnlyBlock(layout, quoteDepth)
+				emitted++
+			}
 			before := len(e.blocks)
 			e.extractList(nested, quoteDepth, layout.childIndent, list.IsTight)
 			emitted += len(e.blocks) - before
@@ -181,11 +198,16 @@ func (e *blockExtractor) extractListItem(list *ast.List, item *ast.ListItem, idx
 		}
 	}
 	if emitted == 0 {
-		// An empty item has no child block to carry the marker.
-		b := block{kind: blockRaw, quoteDepth: quoteDepth, rawLines: []string{""}}
-		layout.apply(&b, true)
-		e.blocks = append(e.blocks, b)
+		e.appendMarkerOnlyBlock(layout, quoteDepth)
 	}
+}
+
+// appendMarkerOnlyBlock emits a block whose only rendered content is the item
+// marker, for empty items and items whose first child is a nested list.
+func (e *blockExtractor) appendMarkerOnlyBlock(layout listItemLayout, quoteDepth int) {
+	b := block{kind: blockRaw, quoteDepth: quoteDepth, rawLines: []string{""}}
+	layout.apply(&b, true)
+	e.blocks = append(e.blocks, b)
 }
 
 func listTaskBox(item *ast.ListItem) (string, int) {

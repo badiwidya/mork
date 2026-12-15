@@ -145,10 +145,17 @@ func layoutBlock(b block, width int) []laidLine {
 	}
 
 	switch b.kind {
-	case blockHeading:
-		return prefixLaidLines(firstPrefix, contPrefix, totalPrefixW, wrapSpans(b.spans, availWidth, b.level))
-	case blockParagraph:
-		return prefixLaidLines(firstPrefix, contPrefix, totalPrefixW, wrapSpans(b.spans, availWidth, 0))
+	case blockHeading, blockParagraph:
+		level := 0
+		if b.kind == blockHeading {
+			level = b.level
+		}
+		wrapped := wrapSpans(b.spans, availWidth, level)
+		if len(wrapped) == 0 && b.listPrefixW > 0 {
+			// Keep the marker visible for empty items (e.g. a bare task box).
+			wrapped = []laidLine{{text: "", textOffset: 0}}
+		}
+		return prefixLaidLines(firstPrefix, contPrefix, totalPrefixW, wrapped)
 	case blockSeparator:
 		return []laidLine{{text: firstPrefix + ruleOpen + strings.Repeat("─", availWidth) + sgrReset, textOffset: 0}}
 	case blockRaw:
@@ -158,15 +165,18 @@ func layoutBlock(b block, width int) []laidLine {
 	}
 }
 
+func prefixForLine(firstPrefix, contPrefix string, first bool) string {
+	if first {
+		return firstPrefix
+	}
+	return contPrefix
+}
+
 func prefixLaidLines(firstPrefix, contPrefix string, prefixWidth int, wrapped []laidLine) []laidLine {
 	out := make([]laidLine, 0, len(wrapped))
 	for i, ll := range wrapped {
-		prefix := contPrefix
-		if i == 0 {
-			prefix = firstPrefix
-		}
 		out = append(out, laidLine{
-			text:       prefix + ll.text,
+			text:       prefixForLine(firstPrefix, contPrefix, i == 0) + ll.text,
 			textOffset: ll.textOffset,
 			links:      shiftLinkRegions(ll.links, prefixWidth),
 		})
@@ -207,10 +217,7 @@ func layoutRawBlock(firstPrefix, contPrefix string, rawLines []string, availWidt
 	offset := 0
 	for _, raw := range rawLines {
 		for _, ll := range wrapRawLine(raw, availWidth, offset) {
-			prefix := contPrefix
-			if len(out) == 0 {
-				prefix = firstPrefix
-			}
+			prefix := prefixForLine(firstPrefix, contPrefix, len(out) == 0)
 			text := ll.text
 			if prefix != "" || text != "" {
 				text = prefix + text

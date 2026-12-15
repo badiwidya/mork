@@ -114,6 +114,29 @@ func TestListMixedNesting(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("VisibleLines() = %q, want %q", got, want)
 	}
+
+	got = visibleLines(t, "-\n  - Sub\n", 40)
+	want = []string{
+		"\x1b[2m• \x1b[0m",
+		"  \x1b[2m• \x1b[0mSub",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("VisibleLines() = %q, want %q", got, want)
+	}
+}
+
+func TestListBlockquoteInsideItem(t *testing.T) {
+	t.Parallel()
+
+	got := visibleLines(t, "- Outer\n  > - Inner\n", 40)
+	want := []string{
+		"\x1b[2m• \x1b[0mOuter",
+		"",
+		"\x1b[2m│ \x1b[0m  \x1b[2m• \x1b[0mInner",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("VisibleLines() = %q, want %q", got, want)
+	}
 }
 
 func TestListWrappedContinuationAlignment(t *testing.T) {
@@ -210,6 +233,71 @@ func TestListWrappedContinuationAlignment(t *testing.T) {
 			})
 		}
 	})
+
+	t.Run("wrapped link fragments in list item", func(t *testing.T) {
+		t.Parallel()
+
+		// At width 14 the label wraps: "alpha" ends line 0 (columns 6-10)
+		// and "beta" continues line 1 under the hanging indent (columns 2-5).
+		tests := []struct {
+			name string
+			x    int
+			y    int
+			want string
+		}{
+			{name: "alpha start", x: 6, y: 0, want: "a.md"},
+			{name: "alpha end", x: 10, y: 0, want: "a.md"},
+			{name: "beta start", x: 2, y: 1, want: "a.md"},
+			{name: "beta end", x: 5, y: 1, want: "a.md"},
+			{name: "bullet", x: 0, y: 0, want: ""},
+			{name: "continuation indent", x: 1, y: 1, want: ""},
+			{name: "word after link", x: 7, y: 1, want: ""},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				t.Parallel()
+
+				dir := t.TempDir()
+				listWriteFile(t, filepath.Join(dir, "a.md"), "# Target\n")
+				s := session.New([]byte("- See [alpha beta](a.md) more words here\n"), 14, 6)
+				s.SetBaseDir(dir)
+				s.SetDocumentName("README.md")
+				before := s.VisibleLines()
+				beforeStatus := s.StatusLine()
+
+				s.HandleClick(tt.x, tt.y)
+
+				if tt.want == "" {
+					if got := s.VisibleLines(); !slices.Equal(got, before) {
+						t.Errorf("VisibleLines() = %q, want unchanged %q", got, before)
+					}
+					if got := s.StatusLine(); got != beforeStatus {
+						t.Errorf("StatusLine() = %q, want unchanged %q", got, beforeStatus)
+					}
+					return
+				}
+				if joined := strings.Join(s.VisibleLines(), "\n"); !strings.Contains(joined, "Target") {
+					t.Errorf("VisibleLines() = %q, want containing Target", s.VisibleLines())
+				}
+				if status := s.StatusLine(); !strings.Contains(status, tt.want) {
+					t.Errorf("StatusLine() = %q, want containing %q", status, tt.want)
+				}
+			})
+		}
+	})
+
+	t.Run("resize keeps list passage", func(t *testing.T) {
+		t.Parallel()
+
+		content := "- Alpha one two three\n- Beta four five six\n- Gamma seven eight nine\n"
+		s := session.New([]byte(content), 24, 3)
+		reflowScrollUntilTopContains(t, s, "Beta")
+
+		s.Resize(12, 3)
+		reflowWantTopContains(t, s, "Beta")
+		s.Resize(24, 3)
+		reflowWantTopContains(t, s, "Beta")
+	})
 }
 
 func TestListTaskStatesDistinctAndReadOnly(t *testing.T) {
@@ -223,6 +311,19 @@ func TestListTaskStatesDistinctAndReadOnly(t *testing.T) {
 			"\x1b[2m• \x1b[0m\x1b[2m[ ]\x1b[0m Open task",
 			"\x1b[2m• \x1b[0m\x1b[32m[x]\x1b[0m Done task",
 			"\x1b[2m• \x1b[0m\x1b[32m[x]\x1b[0m Also done",
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("VisibleLines() = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("bare task item", func(t *testing.T) {
+		t.Parallel()
+
+		got := visibleLines(t, "- [ ]\n- [x] Done\n", 40)
+		want := []string{
+			"\x1b[2m• \x1b[0m\x1b[2m[ ]\x1b[0m ",
+			"\x1b[2m• \x1b[0m\x1b[32m[x]\x1b[0m Done",
 		}
 		if !slices.Equal(got, want) {
 			t.Errorf("VisibleLines() = %q, want %q", got, want)
