@@ -10,16 +10,18 @@ import (
 )
 
 type Session struct {
-	doc      document
-	layout   layout
-	docName  string
-	baseDir  string
-	feedback string
-	width    int
-	height   int
-	offset   int
-	pendingG bool
-	helpOpen bool
+	doc       document
+	layout    layout
+	anchor    lineAnchor
+	docName   string
+	baseDir   string
+	feedback  string
+	width     int
+	height    int
+	offset    int
+	pendingG  bool
+	helpOpen  bool
+	hasAnchor bool
 }
 
 func New(content []byte, width, height int) *Session {
@@ -37,12 +39,19 @@ func (s *Session) SetBaseDir(dir string) {
 }
 
 func (s *Session) Resize(width, height int) {
+	if !s.hasAnchor && len(s.layout.anchors) > 0 {
+		s.anchor = s.layout.anchors[min(s.offset, len(s.layout.anchors)-1)]
+		s.hasAnchor = true
+	}
 	s.width = max(0, width)
 	s.height = max(0, height)
 	if s.width == 0 {
 		s.layout = layout{}
 	} else if s.width != s.layout.width {
 		s.layout = buildLayout(s.doc, s.width)
+	}
+	if s.hasAnchor && len(s.layout.anchors) > 0 {
+		s.offset = s.layout.lineForAnchor(s.anchor)
 	}
 	s.clampOffset()
 }
@@ -160,7 +169,7 @@ func (s *Session) handleReadingKey(key string) bool {
 		if s.pendingG {
 			s.pendingG = false
 			s.feedback = ""
-			s.offset = 0
+			s.setOffset(0)
 			return false
 		}
 		s.pendingG = true
@@ -194,7 +203,7 @@ func (s *Session) handleReadingKey(key string) bool {
 	case "b", "ctrl+b":
 		s.scrollBy(-s.pageStep())
 	case "G", "shift+g":
-		s.offset = s.maxOffset()
+		s.setOffset(s.maxOffset())
 	}
 	return false
 }
@@ -211,9 +220,14 @@ func (s *Session) clampOffset() {
 	s.offset = min(max(0, s.offset), s.maxOffset())
 }
 
-func (s *Session) scrollBy(delta int) {
-	s.offset += delta
+func (s *Session) setOffset(offset int) {
+	s.offset = offset
 	s.clampOffset()
+	s.hasAnchor = false
+}
+
+func (s *Session) scrollBy(delta int) {
+	s.setOffset(s.offset + delta)
 }
 
 func (s *Session) halfPageStep() int {

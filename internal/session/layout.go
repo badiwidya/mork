@@ -3,17 +3,61 @@ package session
 import (
 	"slices"
 	"strings"
-	"unicode/utf8"
+
+	"github.com/rivo/uniseg"
 )
 
+const defaultMaxWidth = 100
+
+type lineAnchor struct {
+	blockIdx   int
+	textOffset int // byte offset in block's logical text; -1 for inter-block blank line before blockIdx
+}
+
+type laidLine struct {
+	text       string
+	textOffset int
+}
+
 type layout struct {
-	width int
-	lines []string
+	width   int
+	lines   []string
+	anchors []lineAnchor
+}
+
+func (l layout) lineForAnchor(target lineAnchor) int {
+	best := -1
+	firstInBlock := -1
+	for i, a := range l.anchors {
+		if a.blockIdx != target.blockIdx {
+			continue
+		}
+		if firstInBlock < 0 {
+			firstInBlock = i
+		}
+		if target.textOffset < 0 {
+			if a.textOffset < 0 {
+				return i
+			}
+			continue
+		}
+		if a.textOffset >= 0 && a.textOffset <= target.textOffset {
+			best = i
+		}
+	}
+	if best >= 0 {
+		return best
+	}
+	if firstInBlock >= 0 {
+		return firstInBlock
+	}
+	return 0
 }
 
 type styledSeg struct {
 	text    string
 	sgrOpen string
+	offset  int
 }
 
 type tokenKind uint8
@@ -25,8 +69,9 @@ const (
 )
 
 type wrapToken struct {
-	kind tokenKind
-	segs []styledSeg
+	kind   tokenKind
+	segs   []styledSeg
+	offset int // logical byte offset for tokBreak
 }
 
 func buildLayout(doc document, width int) layout {
@@ -34,17 +79,29 @@ func buildLayout(doc document, width int) layout {
 		return layout{width: width}
 	}
 
+	contentWidth := min(width, defaultMaxWidth)
+	leftMargin := (width - contentWidth) / 2
+	margin := strings.Repeat(" ", leftMargin)
+
 	lay := layout{width: width}
 	for i, b := range doc.blocks {
 		if i > 0 {
 			lay.lines = append(lay.lines, "")
+			lay.anchors = append(lay.anchors, lineAnchor{blockIdx: i, textOffset: -1})
 		}
-		lay.lines = appendBlockLines(lay.lines, b, width)
+		for _, ll := range layoutBlock(b, contentWidth) {
+			if ll.text == "" {
+				lay.lines = append(lay.lines, "")
+			} else {
+				lay.lines = append(lay.lines, margin+ll.text)
+			}
+			lay.anchors = append(lay.anchors, lineAnchor{blockIdx: i, textOffset: ll.textOffset})
+		}
 	}
 	return lay
 }
 
-func appendBlockLines(lines []string, b block, width int) []string {
+func layoutBlock(b block, width int) []laidLine {
 	// Clamp quote depth so availWidth is always >= 1 for width >= 1.
 	effDepth := min(b.quoteDepth, (width-1)/2)
 	availWidth := width - effDepth*2
@@ -52,48 +109,72 @@ func appendBlockLines(lines []string, b block, width int) []string {
 
 	switch b.kind {
 	case blockHeading:
-		return appendPrefixedLines(lines, prefix, wrapSpans(b.spans, availWidth, b.level))
+		return prefixLaidLines(prefix, wrapSpans(b.spans, availWidth, b.level))
 	case blockParagraph:
-		return appendPrefixedLines(lines, prefix, wrapSpans(b.spans, availWidth, 0))
+		return prefixLaidLines(prefix, wrapSpans(b.spans, availWidth, 0))
 	case blockSeparator:
-		return append(lines, prefix+ruleOpen+strings.Repeat("─", availWidth)+sgrReset)
+		return []laidLine{{text: prefix + ruleOpen + strings.Repeat("─", availWidth) + sgrReset, textOffset: 0}}
 	case blockRaw:
-		return appendRawBlockLines(lines, prefix, b.rawLines, availWidth)
+		return layoutRawBlock(prefix, b.rawLines, availWidth)
 	default:
-		return lines
+		return nil
 	}
 }
 
-func appendPrefixedLines(lines []string, prefix string, wrapped []string) []string {
-	for _, line := range wrapped {
-		lines = append(lines, prefix+line)
+func prefixLaidLines(prefix string, wrapped []laidLine) []laidLine {
+	out := make([]laidLine, 0, len(wrapped))
+	for _, ll := range wrapped {
+		out = append(out, laidLine{text: prefix + ll.text, textOffset: ll.textOffset})
 	}
-	return lines
+	return out
 }
 
-func appendRawBlockLines(lines []string, prefix string, rawLines []string, availWidth int) []string {
+func layoutRawBlock(prefix string, rawLines []string, availWidth int) []laidLine {
+	var out []laidLine
+	offset := 0
 	for _, raw := range rawLines {
-		for _, line := range wrapRawLine(raw, availWidth) {
-			lines = append(lines, prefix+line)
+		for _, ll := range wrapRawLine(raw, availWidth, offset) {
+			text := ll.text
+			if prefix != "" || text != "" {
+				text = prefix + text
+			}
+			out = append(out, laidLine{text: text, textOffset: ll.textOffset})
 		}
+		offset += len(raw) + 1
 	}
-	return lines
+	return out
 }
 
-func wrapRawLine(line string, width int) []string {
+func wrapRawLine(line string, width, baseOffset int) []laidLine {
 	if line == "" {
-		return []string{""}
+		return []laidLine{{text: "", textOffset: baseOffset}}
 	}
-	runes := []rune(line)
-	var chunks []string
-	for i := 0; i < len(runes); i += width {
-		end := min(i+width, len(runes))
-		chunks = append(chunks, string(runes[i:end]))
+	var chunks []laidLine
+	var b strings.Builder
+	curW := 0
+	pos := baseOffset
+	chunkOffset := pos
+	state := -1
+	rem := line
+	for rem != "" {
+		cluster, rest, w, newState := uniseg.FirstGraphemeClusterInString(rem, state)
+		state = newState
+		if curW > 0 && curW+w > width {
+			chunks = append(chunks, laidLine{text: b.String(), textOffset: chunkOffset})
+			b.Reset()
+			curW = 0
+			chunkOffset = pos
+		}
+		b.WriteString(cluster)
+		curW += w
+		pos += len(cluster)
+		rem = rest
 	}
+	chunks = append(chunks, laidLine{text: b.String(), textOffset: chunkOffset})
 	return chunks
 }
 
-func wrapSpans(spans []inlineSpan, availWidth, headingLevel int) []string {
+func wrapSpans(spans []inlineSpan, availWidth, headingLevel int) []laidLine {
 	if availWidth <= 0 {
 		return nil
 	}
@@ -103,6 +184,7 @@ func wrapSpans(spans []inlineSpan, availWidth, headingLevel int) []string {
 type tokenizer struct {
 	tokens []wrapToken
 	word   []styledSeg
+	offset int
 }
 
 func (t *tokenizer) flushWord() {
@@ -115,32 +197,33 @@ func (t *tokenizer) flushWord() {
 func (t *tokenizer) addSpan(span inlineSpan, headingLevel int) {
 	if span.hardBreak {
 		t.flushWord()
-		t.tokens = append(t.tokens, wrapToken{kind: tokBreak})
+		t.tokens = append(t.tokens, wrapToken{kind: tokBreak, offset: t.offset})
+		t.offset++
 		return
 	}
 	sgrOpen := spanSGR(headingLevel, span.style, span.dest != "")
-	runes := []rune(span.text)
-	for i := 0; i < len(runes); {
+	for i := 0; i < len(span.text); {
 		j := i + 1
-		isSpace := isASCIISpace(runes[i])
-		for j < len(runes) && isASCIISpace(runes[j]) == isSpace {
+		isSpace := isASCIISpaceByte(span.text[i])
+		for j < len(span.text) && isASCIISpaceByte(span.text[j]) == isSpace {
 			j++
 		}
 		if isSpace {
 			t.flushWord()
 			t.tokens = append(t.tokens, wrapToken{
 				kind: tokSpace,
-				segs: []styledSeg{{text: " ", sgrOpen: sgrOpen}},
+				segs: []styledSeg{{text: " ", sgrOpen: sgrOpen, offset: t.offset + i}},
 			})
 		} else {
-			t.word = append(t.word, styledSeg{text: string(runes[i:j]), sgrOpen: sgrOpen})
+			t.word = append(t.word, styledSeg{text: span.text[i:j], sgrOpen: sgrOpen, offset: t.offset + i})
 		}
 		i = j
 	}
+	t.offset += len(span.text)
 }
 
-func isASCIISpace(r rune) bool {
-	return r == ' ' || r == '\t' || r == '\n' || r == '\r'
+func isASCIISpaceByte(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r'
 }
 
 func tokenizeSpans(spans []inlineSpan, headingLevel int) []wrapToken {
@@ -154,14 +237,18 @@ func tokenizeSpans(spans []inlineSpan, headingLevel int) []wrapToken {
 
 type wrapState struct {
 	availWidth   int
-	lines        []string
+	lines        []laidLine
 	cur          []styledSeg
 	curWidth     int
 	pendingSpace *styledSeg
 }
 
-func (s *wrapState) flushLine() {
-	s.lines = append(s.lines, renderLine(s.cur))
+func (s *wrapState) flushLine(fallbackOffset int) {
+	lineOffset := fallbackOffset
+	if len(s.cur) > 0 {
+		lineOffset = s.cur[0].offset
+	}
+	s.lines = append(s.lines, laidLine{text: renderLine(s.cur), textOffset: lineOffset})
 	s.cur, s.curWidth, s.pendingSpace = nil, 0, nil
 }
 
@@ -200,40 +287,47 @@ func (s *wrapState) appendFits(segs []styledSeg, spaceW, wordW int) {
 }
 
 func (s *wrapState) appendFresh(segs []styledSeg, wordW int) {
-	s.flushLine()
+	s.flushLine(0)
 	s.cur = slices.Clone(segs)
 	s.curWidth = wordW
 }
 
 func (s *wrapState) appendOversized(segs []styledSeg) {
 	if s.curWidth > 0 {
-		s.flushLine()
+		s.flushLine(0)
 	}
 	s.pendingSpace = nil
 	for _, seg := range segs {
-		for _, r := range seg.text {
-			if s.curWidth == s.availWidth {
-				s.flushLine()
+		state := -1
+		pos := seg.offset
+		rem := seg.text
+		for rem != "" {
+			cluster, rest, w, newState := uniseg.FirstGraphemeClusterInString(rem, state)
+			state = newState
+			if s.curWidth > 0 && s.curWidth+w > s.availWidth {
+				s.flushLine(pos)
 			}
-			s.cur = append(s.cur, styledSeg{text: string(r), sgrOpen: seg.sgrOpen})
-			s.curWidth++
+			s.cur = append(s.cur, styledSeg{text: cluster, sgrOpen: seg.sgrOpen, offset: pos})
+			s.curWidth += w
+			pos += len(cluster)
+			rem = rest
 		}
 	}
 }
 
-func (s *wrapState) finish() []string {
+func (s *wrapState) finish() []laidLine {
 	if len(s.cur) > 0 {
-		s.lines = append(s.lines, renderLine(s.cur))
+		s.lines = append(s.lines, laidLine{text: renderLine(s.cur), textOffset: s.cur[0].offset})
 	}
 	return s.lines
 }
 
-func wrapTokens(tokens []wrapToken, availWidth int) []string {
+func wrapTokens(tokens []wrapToken, availWidth int) []laidLine {
 	state := &wrapState{availWidth: availWidth}
 	for _, tok := range tokens {
 		switch tok.kind {
 		case tokBreak:
-			state.flushLine()
+			state.flushLine(tok.offset)
 		case tokSpace:
 			state.addSpace(tok)
 		case tokWord:
@@ -247,7 +341,7 @@ func wrapTokens(tokens []wrapToken, availWidth int) []string {
 func wordWidth(segs []styledSeg) int {
 	width := 0
 	for _, seg := range segs {
-		width += utf8.RuneCountInString(seg.text)
+		width += uniseg.StringWidth(seg.text)
 	}
 	return width
 }
