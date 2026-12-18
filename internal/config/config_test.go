@@ -130,6 +130,21 @@ func TestLoadUnknownConfigKey(t *testing.T) {
 	}
 }
 
+func TestLoadCaseVariantKeyIsUnknown(t *testing.T) {
+	t.Parallel()
+
+	xdg := t.TempDir()
+	writeConfigFile(t, xdg, "Theme = \"dark\"\n")
+
+	_, err := config.Load(getenvFor(xdg), homeFor(t.TempDir()))
+	if err == nil {
+		t.Fatal("Load() error = nil, want unknown config key error for case-variant key")
+	}
+	if !strings.Contains(err.Error(), `unknown config key "Theme"`) {
+		t.Errorf("Load() error = %q, want unknown config key \"Theme\"", err.Error())
+	}
+}
+
 func TestLoadInvalidFieldValues(t *testing.T) {
 	t.Parallel()
 
@@ -138,6 +153,9 @@ func TestLoadInvalidFieldValues(t *testing.T) {
 		content string
 	}{
 		{name: "invalid theme", content: "theme = \"sepia\"\n"},
+		{name: "case-variant theme", content: "theme = \"Dark\"\n"},
+		{name: "padded theme", content: "theme = \" dark \"\n"},
+		{name: "case-variant images", content: "images = \"Auto\"\n"},
 		{name: "invalid images", content: "images = \"kitty\"\n"},
 		{name: "negative max_width", content: "max_width = -5\n"},
 	}

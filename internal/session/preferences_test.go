@@ -90,6 +90,26 @@ func TestPreferencesThemesRenderDistinctSurfaces(t *testing.T) {
 	}
 }
 
+func TestPreferencesSurfacePaddingAccountsForTabs(t *testing.T) {
+	t.Parallel()
+
+	s := session.New([]byte("```\n\tcode here\n```\n"), 40, 10)
+	s.SetTheme(config.ThemeLight)
+	for _, line := range s.VisibleLines() {
+		col := 0
+		for _, r := range listStripANSI(line) {
+			if r == '\t' {
+				col += 8 - col%8
+			} else {
+				col += uniseg.StringWidth(string(r))
+			}
+		}
+		if col != 40 {
+			t.Errorf("line %q terminal-expanded width = %d, want 40", line, col)
+		}
+	}
+}
+
 func TestPreferencesThemeUnknownFallsBackToTerminal(t *testing.T) {
 	t.Parallel()
 

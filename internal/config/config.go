@@ -6,7 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
+	"slices"
 
 	"github.com/BurntSushi/toml"
 )
@@ -50,7 +50,7 @@ func Default() Config {
 }
 
 func ParseTheme(s string) (Theme, error) {
-	switch strings.TrimSpace(s) {
+	switch s {
 	case "terminal":
 		return ThemeTerminal, nil
 	case "light":
@@ -63,7 +63,7 @@ func ParseTheme(s string) (Theme, error) {
 }
 
 func ParseImageMode(s string) (ImageMode, error) {
-	switch strings.TrimSpace(s) {
+	switch s {
 	case "auto":
 		return ImageModeAuto, nil
 	case "never":
@@ -143,7 +143,33 @@ type rawConfig struct {
 	MaxWidth  *int    `toml:"max_width"`
 }
 
+// BurntSushi matches struct keys case-insensitively, so exact key names are
+// checked against a decoded map before the struct decode below.
+func rejectUnknownKeys(data []byte) error {
+	var rawMap map[string]any
+	if _, err := toml.Decode(string(data), &rawMap); err != nil {
+		return fmt.Errorf("parse config: %w", err)
+	}
+	var unknown []string
+	for key := range rawMap {
+		switch key {
+		case "theme", "hot_reload", "images", "max_width":
+		default:
+			unknown = append(unknown, key)
+		}
+	}
+	if len(unknown) > 0 {
+		slices.Sort(unknown)
+		return fmt.Errorf("unknown config key %q", unknown[0])
+	}
+	return nil
+}
+
 func decode(data []byte) (Config, error) {
+	if err := rejectUnknownKeys(data); err != nil {
+		return Config{}, err
+	}
+
 	var raw rawConfig
 	md, err := toml.Decode(string(data), &raw)
 	if err != nil {
