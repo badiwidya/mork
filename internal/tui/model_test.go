@@ -7,6 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/badiwidya/mdr/internal/config"
 	"github.com/badiwidya/mdr/internal/session"
 	"github.com/badiwidya/mdr/internal/tui"
 )
@@ -86,6 +87,54 @@ func TestModelViewUsesAltScreen(t *testing.T) {
 	}
 	if !strings.Contains(lines[3], "All") {
 		t.Errorf("lines[3] = %q, want containing All", lines[3])
+	}
+}
+
+func TestModelViewAppliesSessionTheme(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		setTheme   func(*session.Session)
+		wantBG     string
+		wantStatus string
+	}{
+		{
+			name:       "light",
+			setTheme:   func(s *session.Session) { s.SetTheme(config.ThemeLight) },
+			wantBG:     "48;2;250;250;248",
+			wantStatus: "\x1b[48;2;226;230;236;38;2;36;41;47m",
+		},
+		{
+			name:       "dark",
+			setTheme:   func(s *session.Session) { s.SetTheme(config.ThemeDark) },
+			wantBG:     "48;2;24;26;31",
+			wantStatus: "\x1b[48;2;44;49;60;38;2;220;223;228m",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			s := session.New([]byte("hello\n"), 40, 5)
+			tt.setTheme(s)
+			if strings.Contains(s.StatusLine(), "\x1b") {
+				t.Fatalf("StatusLine() = %q, want no escape", s.StatusLine())
+			}
+			view := tui.NewModel(s).View()
+			lines := strings.Split(view.Content, "\n")
+			if len(lines) != 5 {
+				t.Fatalf("View() lines = %d, want 5: %q", len(lines), view.Content)
+			}
+			for i := 1; i < 4; i++ {
+				if !strings.Contains(lines[i], tt.wantBG) {
+					t.Errorf("trailing row %d = %q, want containing bg %q", i, lines[i], tt.wantBG)
+				}
+			}
+			if !strings.HasPrefix(lines[4], tt.wantStatus) || !strings.HasSuffix(lines[4], "\x1b[0m") {
+				t.Errorf("status row = %q, want prefix %q and reset suffix", lines[4], tt.wantStatus)
+			}
+		})
 	}
 }
 

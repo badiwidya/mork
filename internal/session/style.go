@@ -3,6 +3,8 @@ package session
 import (
 	"slices"
 	"strings"
+
+	"github.com/badiwidya/mdr/internal/config"
 )
 
 type inlineStyle uint8
@@ -17,34 +19,151 @@ const (
 )
 
 const (
-	sgrReset    = "\x1b[0m"
-	quotePrefix = "\x1b[2m│ \x1b[0m"
-	ruleOpen    = "\x1b[2m"
+	sgrReset     = "\x1b[0m"
+	taskBoxWidth = 4 // terminal cells for "[ ] " or "[x] "
 )
 
-const (
-	listMarkerOpen    = "\x1b[2m"
-	taskUncheckedText = "\x1b[2m[ ]\x1b[0m "
-	taskCheckedText   = "\x1b[32m[x]\x1b[0m "
-	taskBoxWidth      = 4 // terminal cells for "[ ] " or "[x] "
-)
+type palette struct {
+	bgParam         string
+	fgParam         string
+	quoteBarParam   string
+	ruleParam       string
+	listMarkerParam string
+	taskUnchecked   string
+	taskChecked     string
+	codeParam       string
+	linkParam       string
+	headingParams   [6][]string
+	statusOpen      string
+}
 
-func headingSGRParams(level int) []string {
-	level = min(6, max(1, level))
-	switch level {
-	case 1:
-		return []string{"1", "4", "36"}
-	case 2:
-		return []string{"1", "34"}
-	case 3:
-		return []string{"1", "32"}
-	case 4:
-		return []string{"1", "33"}
-	case 5:
-		return []string{"1", "35"}
+func paletteForTheme(t config.Theme) palette {
+	switch t {
+	case config.ThemeLight:
+		return palette{
+			bgParam:         "48;2;250;250;248",
+			fgParam:         "38;2;36;41;47",
+			quoteBarParam:   "38;2;110;119;129",
+			ruleParam:       "38;2;175;184;193",
+			listMarkerParam: "38;2;87;96;106",
+			taskUnchecked:   "38;2;110;119;129",
+			taskChecked:     "38;2;26;127;55",
+			codeParam:       "38;2;149;56;0",
+			linkParam:       "38;2;9;105;218",
+			headingParams: [6][]string{
+				{"1", "4", "38;2;9;105;218"},
+				{"1", "38;2;130;80;223"},
+				{"1", "38;2;26;127;55"},
+				{"1", "38;2;154;103;0"},
+				{"1", "38;2;191;57;137"},
+				{"1", "38;2;87;96;106"},
+			},
+			statusOpen: "\x1b[48;2;226;230;236;38;2;36;41;47m",
+		}
+	case config.ThemeDark:
+		return palette{
+			bgParam:         "48;2;24;26;31",
+			fgParam:         "38;2;220;223;228",
+			quoteBarParam:   "38;2;127;132;142",
+			ruleParam:       "38;2;75;82;99",
+			listMarkerParam: "38;2;157;165;180",
+			taskUnchecked:   "38;2;127;132;142",
+			taskChecked:     "38;2;152;195;121",
+			codeParam:       "38;2;229;192;123",
+			linkParam:       "38;2;97;175;239",
+			headingParams: [6][]string{
+				{"1", "4", "38;2;86;182;194"},
+				{"1", "38;2;97;175;239"},
+				{"1", "38;2;152;195;121"},
+				{"1", "38;2;229;192;123"},
+				{"1", "38;2;198;120;221"},
+				{"1", "38;2;157;165;180"},
+			},
+			statusOpen: "\x1b[48;2;44;49;60;38;2;220;223;228m",
+		}
 	default:
-		return []string{"1", "2"}
+		return palette{
+			quoteBarParam:   "2",
+			ruleParam:       "2",
+			listMarkerParam: "2",
+			taskUnchecked:   "2",
+			taskChecked:     "32",
+			codeParam:       "33",
+			linkParam:       "36",
+			headingParams: [6][]string{
+				{"1", "4", "36"},
+				{"1", "34"},
+				{"1", "32"},
+				{"1", "33"},
+				{"1", "35"},
+				{"1", "2"},
+			},
+			statusOpen: "\x1b[7m",
+		}
 	}
+}
+
+func (p palette) hasSurface() bool {
+	return p.bgParam != "" || p.fgParam != ""
+}
+
+func (p palette) baseOpen() string {
+	if !p.hasSurface() {
+		return ""
+	}
+	var params []string
+	if p.bgParam != "" {
+		params = append(params, p.bgParam)
+	}
+	if p.fgParam != "" {
+		params = append(params, p.fgParam)
+	}
+	return "\x1b[" + strings.Join(params, ";") + "m"
+}
+
+func (p palette) sgr(params ...string) string {
+	all := make([]string, 0, len(params)+1)
+	if p.bgParam != "" {
+		all = append(all, p.bgParam)
+	}
+	for _, param := range params {
+		if param != "" {
+			all = append(all, param)
+		}
+	}
+	if len(all) == 0 {
+		return ""
+	}
+	return "\x1b[" + strings.Join(all, ";") + "m"
+}
+
+func (p palette) apply(open, text string) string {
+	if text == "" || open == "" {
+		return text
+	}
+	if p.hasSurface() {
+		return open + text + sgrReset + p.baseOpen()
+	}
+	return open + text + sgrReset
+}
+
+func (p palette) quotePrefix() string {
+	return p.apply(p.sgr(p.quoteBarParam), "│ ")
+}
+
+func (p palette) padSurfaceLine(line string, visualWidth, fullWidth int) string {
+	if !p.hasSurface() {
+		return line
+	}
+	rightPad := max(0, fullWidth-visualWidth)
+	return p.baseOpen() + line + strings.Repeat(" ", rightPad) + sgrReset
+}
+
+func (p palette) emptyRow(width int) string {
+	if !p.hasSurface() || width <= 0 {
+		return ""
+	}
+	return p.baseOpen() + strings.Repeat(" ", width) + sgrReset
 }
 
 func addSGRParam(params []string, param string) []string {
@@ -54,10 +173,12 @@ func addSGRParam(params []string, param string) []string {
 	return append(params, param)
 }
 
-func spanSGR(headingLevel int, st inlineStyle, hasDest bool) string {
+func (p palette) spanSGR(headingLevel int, st inlineStyle, hasDest bool) string {
 	var params []string
+	hasFG := false
 	if headingLevel >= 1 && headingLevel <= 6 {
-		params = append(params, headingSGRParams(headingLevel)...)
+		params = append(params, p.headingParams[headingLevel-1]...)
+		hasFG = true
 	}
 	if st&styleBold != 0 {
 		params = addSGRParam(params, "1")
@@ -69,21 +190,19 @@ func spanSGR(headingLevel int, st inlineStyle, hasDest bool) string {
 		params = addSGRParam(params, "9")
 	}
 	if st&styleCode != 0 {
-		params = addSGRParam(params, "33")
+		params = addSGRParam(params, p.codeParam)
+		hasFG = true
 	}
 	if st&styleLink != 0 || hasDest {
 		params = addSGRParam(params, "4")
-		params = addSGRParam(params, "36")
+		params = addSGRParam(params, p.linkParam)
+		hasFG = true
+	}
+	if p.hasSurface() && !hasFG {
+		params = addSGRParam(params, p.fgParam)
 	}
 	if len(params) == 0 {
 		return ""
 	}
-	return "\x1b[" + strings.Join(params, ";") + "m"
-}
-
-func applySGR(open, text string) string {
-	if text == "" || open == "" {
-		return text
-	}
-	return open + text + sgrReset
+	return p.sgr(params...)
 }

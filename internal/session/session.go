@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/badiwidya/mdr/internal/config"
 	"github.com/badiwidya/mdr/internal/sanitize"
 	"github.com/badiwidya/mdr/internal/source"
 )
@@ -24,6 +25,7 @@ type Session struct {
 	doc           document
 	layout        layout
 	anchor        lineAnchor
+	theme         config.Theme
 	docName       string
 	baseDir       string
 	feedback      string
@@ -32,6 +34,7 @@ type Session struct {
 	visits        []visit
 	width         int
 	height        int
+	maxWidth      int
 	offset        int
 	visitIndex    int
 	pendingKey    string
@@ -41,9 +44,43 @@ type Session struct {
 
 func New(content []byte, width, height int) *Session {
 	doc := parseDocument(content)
-	s := &Session{doc: doc, visits: []visit{{doc: doc}}}
+	s := &Session{
+		doc:      doc,
+		theme:    config.ThemeTerminal,
+		maxWidth: config.DefaultMaxWidth,
+		visits:   []visit{{doc: doc}},
+	}
 	s.Resize(width, height)
 	return s
+}
+
+func (s *Session) SetTheme(theme config.Theme) {
+	if theme == config.ThemeUnknown {
+		theme = config.ThemeTerminal
+	}
+	s.theme = theme
+	s.rebuildLayout()
+}
+
+func (s *Session) SetMaxWidth(maxWidth int) {
+	if anch, ok := s.currentAnchor(); ok {
+		s.anchor = anch
+		s.hasAnchor = true
+	}
+	s.maxWidth = max(0, maxWidth)
+	s.rebuildLayout()
+	if s.hasAnchor && len(s.layout.anchors) > 0 {
+		s.offset = s.layout.lineForAnchor(s.anchor)
+	}
+	s.clampOffset()
+}
+
+func (s *Session) StatusBarStyle() (string, string) {
+	return paletteForTheme(s.theme).statusOpen, sgrReset
+}
+
+func (s *Session) EmptyRow() string {
+	return paletteForTheme(s.theme).emptyRow(s.width)
 }
 
 func (s *Session) SetDocumentName(name string) {
@@ -165,7 +202,7 @@ func (s *Session) setDocument(content []byte) {
 
 func (s *Session) rebuildLayout() {
 	if s.width > 0 {
-		s.layout = buildLayout(s.doc, s.width)
+		s.layout = buildLayout(s.doc, s.width, s.maxWidth, s.theme)
 	} else {
 		s.layout = layout{}
 	}
@@ -261,8 +298,8 @@ func (s *Session) Resize(width, height int) {
 	s.height = max(0, height)
 	if s.width == 0 {
 		s.layout = layout{}
-	} else if s.width != s.layout.width {
-		s.layout = buildLayout(s.doc, s.width)
+	} else if s.width != s.layout.width || s.maxWidth != s.layout.maxWidth || s.theme != s.layout.theme {
+		s.layout = buildLayout(s.doc, s.width, s.maxWidth, s.theme)
 	}
 	if s.hasAnchor && len(s.layout.anchors) > 0 {
 		s.offset = s.layout.lineForAnchor(s.anchor)
@@ -280,7 +317,7 @@ func (s *Session) VisibleLines() []string {
 		return nil
 	}
 	if s.helpOpen {
-		return helpLines(s.width, vh)
+		return helpLines(s.width, vh, paletteForTheme(s.theme))
 	}
 	if len(s.layout.lines) == 0 {
 		return nil

@@ -95,11 +95,13 @@ func (m Model) View() tea.View {
 
 	rows := make([]string, 0, vh+1)
 	rows = append(rows, m.session.VisibleLines()...)
+	emptyRow := m.session.EmptyRow()
 	for len(rows) < vh {
-		rows = append(rows, "")
+		rows = append(rows, emptyRow)
 	}
 	if status != "" {
-		rows = append(rows, "\x1b[7m"+status+"\x1b[0m")
+		open, reset := m.session.StatusBarStyle()
+		rows = append(rows, open+status+reset)
 	}
 
 	v := tea.NewView(strings.Join(rows, "\n"))

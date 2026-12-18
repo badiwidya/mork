@@ -1,5 +1,9 @@
 package session
 
+import (
+	"github.com/rivo/uniseg"
+)
+
 var helpEntries = []string{
 	"Keyboard Shortcuts",
 	"",
@@ -14,14 +18,15 @@ var helpEntries = []string{
 	"  q / Esc               Close help (q quits while reading)",
 }
 
-func helpLines(width, height int) []string {
+func helpLines(width, height int, pal palette) []string {
 	if width <= 0 || height <= 0 {
 		return nil
 	}
 	n := min(height, len(helpEntries))
 	lines := make([]string, 0, n)
 	for _, line := range helpEntries[:n] {
-		lines = append(lines, truncateRunes(line, width))
+		truncated := truncateRunes(line, width)
+		lines = append(lines, pal.padSurfaceLine(truncated, uniseg.StringWidth(truncated), width))
 	}
 	return lines
 }

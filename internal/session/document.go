@@ -41,12 +41,26 @@ type block struct {
 	headingID      string
 	level          int
 	quoteDepth     int
-	listPrefix     string
+	listPrefix     []prefixPart
 	listContPrefix string
 	listPrefixW    int
 	tight          bool
 	spans          []inlineSpan
 	rawLines       []string
+}
+
+type prefixKind uint8
+
+const (
+	prefixPlain prefixKind = iota
+	prefixListMarker
+	prefixTaskUnchecked
+	prefixTaskChecked
+)
+
+type prefixPart struct {
+	text string
+	kind prefixKind
 }
 
 type document struct {
@@ -192,9 +206,35 @@ func (e *blockExtractor) extractList(n *ast.List, ctx listContext) {
 
 type listItemLayout struct {
 	childIndent  int
-	firstPrefix  string
+	firstPrefix  []prefixPart
 	firstPrefixW int
 	tightFirst   bool
+}
+
+func prependPrefixParts(prefix, parts []prefixPart) []prefixPart {
+	if len(prefix) == 0 {
+		return parts
+	}
+	out := make([]prefixPart, 0, len(prefix)+len(parts))
+	out = append(out, prefix...)
+	out = append(out, parts...)
+	return out
+}
+
+func plainPrefixPart(text string) []prefixPart {
+	if text == "" {
+		return nil
+	}
+	return []prefixPart{{text: text, kind: prefixPlain}}
+}
+
+func clonePrefixParts(parts []prefixPart) []prefixPart {
+	if len(parts) == 0 {
+		return nil
+	}
+	out := make([]prefixPart, len(parts))
+	copy(out, parts)
+	return out
 }
 
 func (l listItemLayout) apply(b *block, first bool) {
@@ -202,11 +242,11 @@ func (l listItemLayout) apply(b *block, first bool) {
 		if b.listPrefixW > 0 {
 			// The block came from a nested structure (e.g. a list inside
 			// a leading blockquote); keep its prefix after this marker.
-			b.listPrefix = l.firstPrefix + b.listPrefix
+			b.listPrefix = prependPrefixParts(l.firstPrefix, b.listPrefix)
 			b.listContPrefix = strings.Repeat(" ", l.firstPrefixW) + b.listContPrefix
 			b.listPrefixW += l.firstPrefixW
 		} else {
-			b.listPrefix = l.firstPrefix
+			b.listPrefix = clonePrefixParts(l.firstPrefix)
 			b.listContPrefix = strings.Repeat(" ", l.firstPrefixW)
 			b.listPrefixW = l.firstPrefixW
 		}
@@ -216,13 +256,13 @@ func (l listItemLayout) apply(b *block, first bool) {
 	if b.listPrefixW > 0 {
 		// Keep the inner prefix, offset by this item's text column.
 		indent := strings.Repeat(" ", l.childIndent)
-		b.listPrefix = indent + b.listPrefix
+		b.listPrefix = prependPrefixParts(plainPrefixPart(indent), b.listPrefix)
 		b.listContPrefix = indent + b.listContPrefix
 		b.listPrefixW += l.childIndent
 		return
 	}
-	b.listPrefix = strings.Repeat(" ", l.childIndent)
-	b.listContPrefix = b.listPrefix
+	b.listPrefix = plainPrefixPart(strings.Repeat(" ", l.childIndent))
+	b.listContPrefix = strings.Repeat(" ", l.childIndent)
 	b.listPrefixW = l.childIndent
 	b.tight = false
 }
@@ -230,9 +270,14 @@ func (l listItemLayout) apply(b *block, first bool) {
 func (e *blockExtractor) extractListItem(list *ast.List, item *ast.ListItem, idx int, rawMarker string, ctx listContext) {
 	markerW := uniseg.StringWidth(rawMarker)
 	taskBox, taskW := listTaskBox(item)
+	firstPrefix := plainPrefixPart(strings.Repeat(" ", ctx.indent))
+	firstPrefix = append(firstPrefix, prefixPart{text: rawMarker, kind: prefixListMarker})
+	if taskW > 0 {
+		firstPrefix = append(firstPrefix, taskBox)
+	}
 	layout := listItemLayout{
 		childIndent:  ctx.indent + markerW,
-		firstPrefix:  strings.Repeat(" ", ctx.indent) + listMarkerOpen + rawMarker + sgrReset + taskBox,
+		firstPrefix:  firstPrefix,
 		firstPrefixW: ctx.indent + markerW + taskW,
 		tightFirst:   (idx > 0 && list.IsTight) || (idx == 0 && ctx.tightParent),
 	}
@@ -269,24 +314,43 @@ func (e *blockExtractor) appendMarkerOnlyBlock(layout listItemLayout, quoteDepth
 	e.blocks = append(e.blocks, b)
 }
 
-func listTaskBox(item *ast.ListItem) (string, int) {
+func listTaskBox(item *ast.ListItem) (prefixPart, int) {
 	first := item.FirstChild()
 	if first == nil {
-		return "", 0
+		return prefixPart{}, 0
 	}
 	switch first.(type) {
 	case *ast.Paragraph, *ast.TextBlock:
 	default:
-		return "", 0
+		return prefixPart{}, 0
 	}
 	cb, ok := first.FirstChild().(*extast.TaskCheckBox)
 	if !ok {
-		return "", 0
+		return prefixPart{}, 0
 	}
 	if cb.IsChecked {
-		return taskCheckedText, taskBoxWidth
+		return prefixPart{text: "[x]", kind: prefixTaskChecked}, taskBoxWidth
 	}
-	return taskUncheckedText, taskBoxWidth
+	return prefixPart{text: "[ ]", kind: prefixTaskUnchecked}, taskBoxWidth
+}
+
+func renderPrefixParts(parts []prefixPart, pal palette) string {
+	var b strings.Builder
+	for _, part := range parts {
+		switch part.kind {
+		case prefixListMarker:
+			b.WriteString(pal.apply(pal.sgr(pal.listMarkerParam), part.text))
+		case prefixTaskUnchecked:
+			b.WriteString(pal.apply(pal.sgr(pal.taskUnchecked), part.text))
+			b.WriteString(" ")
+		case prefixTaskChecked:
+			b.WriteString(pal.apply(pal.sgr(pal.taskChecked), part.text))
+			b.WriteString(" ")
+		default:
+			b.WriteString(part.text)
+		}
+	}
+	return b.String()
 }
 
 func (e *blockExtractor) extractUnknownBlock(child ast.Node, quoteDepth int) {

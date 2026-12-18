@@ -5,9 +5,9 @@ import (
 	"strings"
 
 	"github.com/rivo/uniseg"
-)
 
-const defaultMaxWidth = 100
+	"github.com/badiwidya/mdr/internal/config"
+)
 
 type lineAnchor struct {
 	blockIdx   int
@@ -21,16 +21,19 @@ type linkRegion struct {
 }
 
 type laidLine struct {
-	text       string
-	textOffset int
-	links      []linkRegion
+	text        string
+	textOffset  int
+	visualWidth int
+	links       []linkRegion
 }
 
 type layout struct {
-	width   int
-	lines   []string
-	anchors []lineAnchor
-	links   [][]linkRegion
+	width    int
+	maxWidth int
+	theme    config.Theme
+	lines    []string
+	anchors  []lineAnchor
+	links    [][]linkRegion
 }
 
 func (l layout) linkAt(lineIdx, col int) (string, bool) {
@@ -95,28 +98,36 @@ type wrapToken struct {
 	offset int // logical byte offset for tokBreak
 }
 
-func buildLayout(doc document, width int) layout {
+func buildLayout(doc document, width, maxWidth int, theme config.Theme) layout {
+	if theme == config.ThemeUnknown {
+		theme = config.ThemeTerminal
+	}
 	if width <= 0 || len(doc.blocks) == 0 {
-		return layout{width: width}
+		return layout{width: width, maxWidth: maxWidth, theme: theme}
 	}
 
-	contentWidth := min(width, defaultMaxWidth)
+	pal := paletteForTheme(theme)
+	contentWidth := width
+	if maxWidth > 0 {
+		contentWidth = min(width, maxWidth)
+	}
 	leftMargin := (width - contentWidth) / 2
 	margin := strings.Repeat(" ", leftMargin)
 
-	lay := layout{width: width}
+	lay := layout{width: width, maxWidth: maxWidth, theme: theme}
 	for i, b := range doc.blocks {
 		if i > 0 && !b.tight {
-			lay.lines = append(lay.lines, "")
+			lay.lines = append(lay.lines, pal.emptyRow(width))
 			lay.anchors = append(lay.anchors, lineAnchor{blockIdx: i, textOffset: -1})
 			lay.links = append(lay.links, nil)
 		}
-		for _, ll := range layoutBlock(b, contentWidth) {
+		for _, ll := range layoutBlock(b, contentWidth, pal) {
 			if ll.text == "" {
-				lay.lines = append(lay.lines, "")
+				lay.lines = append(lay.lines, pal.emptyRow(width))
 				lay.links = append(lay.links, nil)
 			} else {
-				lay.lines = append(lay.lines, margin+ll.text)
+				line := pal.padSurfaceLine(margin+ll.text, leftMargin+ll.visualWidth, width)
+				lay.lines = append(lay.lines, line)
 				lay.links = append(lay.links, shiftLinkRegions(ll.links, leftMargin))
 			}
 			lay.anchors = append(lay.anchors, lineAnchor{blockIdx: i, textOffset: ll.textOffset})
@@ -125,11 +136,11 @@ func buildLayout(doc document, width int) layout {
 	return lay
 }
 
-func layoutBlock(b block, width int) []laidLine {
+func layoutBlock(b block, width int, pal palette) []laidLine {
 	// Clamp quote depth so availWidth is always >= 1 for width >= 1.
 	effDepth := min(b.quoteDepth, (width-1)/2)
 	afterQuote := width - effDepth*2
-	quotePfx := strings.Repeat(quotePrefix, effDepth)
+	quotePfx := strings.Repeat(pal.quotePrefix(), effDepth)
 
 	availWidth := afterQuote
 	firstPrefix := quotePfx
@@ -139,7 +150,7 @@ func layoutBlock(b block, width int) []laidLine {
 	// availWidth stays >= 1 in narrow panes.
 	if b.listPrefixW > 0 && b.listPrefixW < afterQuote {
 		availWidth = afterQuote - b.listPrefixW
-		firstPrefix = quotePfx + b.listPrefix
+		firstPrefix = quotePfx + renderPrefixParts(b.listPrefix, pal)
 		contPrefix = quotePfx + b.listContPrefix
 		totalPrefixW = effDepth*2 + b.listPrefixW
 	}
@@ -150,16 +161,17 @@ func layoutBlock(b block, width int) []laidLine {
 		if b.kind == blockHeading {
 			level = b.level
 		}
-		wrapped := wrapSpans(b.spans, availWidth, level)
+		wrapped := wrapSpans(b.spans, availWidth, level, pal)
 		if len(wrapped) == 0 && b.listPrefixW > 0 {
 			// Keep the marker visible for empty items (e.g. a bare task box).
 			wrapped = []laidLine{{text: "", textOffset: 0}}
 		}
 		return prefixLaidLines(firstPrefix, contPrefix, totalPrefixW, wrapped)
 	case blockSeparator:
-		return []laidLine{{text: firstPrefix + ruleOpen + strings.Repeat("─", availWidth) + sgrReset, textOffset: 0}}
+		rule := pal.apply(pal.sgr(pal.ruleParam), strings.Repeat("─", availWidth))
+		return []laidLine{{text: firstPrefix + rule, textOffset: 0, visualWidth: totalPrefixW + availWidth}}
 	case blockRaw:
-		return layoutRawBlock(firstPrefix, contPrefix, b.rawLines, availWidth)
+		return layoutRawBlock(firstPrefix, contPrefix, totalPrefixW, b.rawLines, availWidth)
 	default:
 		return nil
 	}
@@ -176,9 +188,10 @@ func prefixLaidLines(firstPrefix, contPrefix string, prefixWidth int, wrapped []
 	out := make([]laidLine, 0, len(wrapped))
 	for i, ll := range wrapped {
 		out = append(out, laidLine{
-			text:       prefixForLine(firstPrefix, contPrefix, i == 0) + ll.text,
-			textOffset: ll.textOffset,
-			links:      shiftLinkRegions(ll.links, prefixWidth),
+			text:        prefixForLine(firstPrefix, contPrefix, i == 0) + ll.text,
+			textOffset:  ll.textOffset,
+			visualWidth: prefixWidth + ll.visualWidth,
+			links:       shiftLinkRegions(ll.links, prefixWidth),
 		})
 	}
 	return out
@@ -212,17 +225,19 @@ func collectLinkRegions(segs []styledSeg) []linkRegion {
 	return regions
 }
 
-func layoutRawBlock(firstPrefix, contPrefix string, rawLines []string, availWidth int) []laidLine {
+func layoutRawBlock(firstPrefix, contPrefix string, prefixWidth int, rawLines []string, availWidth int) []laidLine {
 	var out []laidLine
 	offset := 0
 	for _, raw := range rawLines {
 		for _, ll := range wrapRawLine(raw, availWidth, offset) {
 			prefix := prefixForLine(firstPrefix, contPrefix, len(out) == 0)
 			text := ll.text
+			visualWidth := ll.visualWidth
 			if prefix != "" || text != "" {
 				text = prefix + text
+				visualWidth += prefixWidth
 			}
-			out = append(out, laidLine{text: text, textOffset: ll.textOffset})
+			out = append(out, laidLine{text: text, textOffset: ll.textOffset, visualWidth: visualWidth})
 		}
 		offset += len(raw) + 1
 	}
@@ -244,7 +259,7 @@ func wrapRawLine(line string, width, baseOffset int) []laidLine {
 		cluster, rest, w, newState := uniseg.FirstGraphemeClusterInString(rem, state)
 		state = newState
 		if curW > 0 && curW+w > width {
-			chunks = append(chunks, laidLine{text: b.String(), textOffset: chunkOffset})
+			chunks = append(chunks, laidLine{text: b.String(), textOffset: chunkOffset, visualWidth: curW})
 			b.Reset()
 			curW = 0
 			chunkOffset = pos
@@ -254,21 +269,22 @@ func wrapRawLine(line string, width, baseOffset int) []laidLine {
 		pos += len(cluster)
 		rem = rest
 	}
-	chunks = append(chunks, laidLine{text: b.String(), textOffset: chunkOffset})
+	chunks = append(chunks, laidLine{text: b.String(), textOffset: chunkOffset, visualWidth: curW})
 	return chunks
 }
 
-func wrapSpans(spans []inlineSpan, availWidth, headingLevel int) []laidLine {
+func wrapSpans(spans []inlineSpan, availWidth, headingLevel int, pal palette) []laidLine {
 	if availWidth <= 0 {
 		return nil
 	}
-	return wrapTokens(tokenizeSpans(spans, headingLevel), availWidth)
+	return wrapTokens(tokenizeSpans(spans, headingLevel, pal), availWidth, pal)
 }
 
 type tokenizer struct {
 	tokens []wrapToken
 	word   []styledSeg
 	offset int
+	pal    palette
 }
 
 func (t *tokenizer) flushWord() {
@@ -285,7 +301,7 @@ func (t *tokenizer) addSpan(span inlineSpan, headingLevel int) {
 		t.offset++
 		return
 	}
-	sgrOpen := spanSGR(headingLevel, span.style, span.dest != "")
+	sgrOpen := t.pal.spanSGR(headingLevel, span.style, span.dest != "")
 	for i := 0; i < len(span.text); {
 		j := i + 1
 		isSpace := isASCIISpaceByte(span.text[i])
@@ -310,8 +326,8 @@ func isASCIISpaceByte(c byte) bool {
 	return c == ' ' || c == '\t' || c == '\n' || c == '\r'
 }
 
-func tokenizeSpans(spans []inlineSpan, headingLevel int) []wrapToken {
-	tok := &tokenizer{}
+func tokenizeSpans(spans []inlineSpan, headingLevel int, pal palette) []wrapToken {
+	tok := &tokenizer{pal: pal}
 	for _, span := range spans {
 		tok.addSpan(span, headingLevel)
 	}
@@ -325,6 +341,7 @@ type wrapState struct {
 	cur          []styledSeg
 	curWidth     int
 	pendingSpace *styledSeg
+	pal          palette
 }
 
 func (s *wrapState) flushLine(fallbackOffset int) {
@@ -332,7 +349,7 @@ func (s *wrapState) flushLine(fallbackOffset int) {
 	if len(s.cur) > 0 {
 		lineOffset = s.cur[0].offset
 	}
-	s.lines = append(s.lines, laidLine{text: renderLine(s.cur), textOffset: lineOffset, links: collectLinkRegions(s.cur)})
+	s.lines = append(s.lines, laidLine{text: renderLine(s.cur, s.pal), textOffset: lineOffset, visualWidth: s.curWidth, links: collectLinkRegions(s.cur)})
 	s.cur, s.curWidth, s.pendingSpace = nil, 0, nil
 }
 
@@ -406,8 +423,8 @@ func (s *wrapState) finish() []laidLine {
 	return s.lines
 }
 
-func wrapTokens(tokens []wrapToken, availWidth int) []laidLine {
-	state := &wrapState{availWidth: availWidth}
+func wrapTokens(tokens []wrapToken, availWidth int, pal palette) []laidLine {
+	state := &wrapState{availWidth: availWidth, pal: pal}
 	for _, tok := range tokens {
 		switch tok.kind {
 		case tokBreak:
@@ -430,7 +447,7 @@ func wordWidth(segs []styledSeg) int {
 	return width
 }
 
-func renderLine(segs []styledSeg) string {
+func renderLine(segs []styledSeg, pal palette) string {
 	if len(segs) == 0 {
 		return ""
 	}
@@ -443,10 +460,10 @@ func renderLine(segs []styledSeg) string {
 			groupText.WriteString(seg.text)
 			continue
 		}
-		b.WriteString(applySGR(group.sgrOpen, groupText.String()))
+		b.WriteString(pal.apply(group.sgrOpen, groupText.String()))
 		group, groupText = seg, strings.Builder{}
 		groupText.WriteString(seg.text)
 	}
-	b.WriteString(applySGR(group.sgrOpen, groupText.String()))
+	b.WriteString(pal.apply(group.sgrOpen, groupText.String()))
 	return b.String()
 }

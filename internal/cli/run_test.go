@@ -873,3 +873,232 @@ func TestRunWiresExternalOpener(t *testing.T) {
 		t.Error("DefaultDeps().OpenExternal = nil, want opener.Open")
 	}
 }
+
+func prefWriteConfig(t *testing.T, xdg, content string) {
+	t.Helper()
+
+	dir := filepath.Join(xdg, "mdr")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func prefDepsWithXDG(deps cli.Deps, xdg string) cli.Deps {
+	deps.Getenv = func(key string) string {
+		if key == "XDG_CONFIG_HOME" {
+			return xdg
+		}
+		return ""
+	}
+	deps.UserHomeDir = func() (string, error) { return "", nil }
+	return deps
+}
+
+func prefStripANSI(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		if s[i] == '\x1b' && i+1 < len(s) && s[i+1] == '[' {
+			j := i + 2
+			for j < len(s) && (s[j] < 0x40 || s[j] > 0x7e) {
+				j++
+			}
+			i = j + 1
+			continue
+		}
+		b.WriteByte(s[i])
+		i++
+	}
+	return b.String()
+}
+
+func TestRunMissingConfigCreatesNothing(t *testing.T) {
+	t.Parallel()
+
+	xdg := t.TempDir()
+	path := writeDoc(t, "doc.md", "# Hi\n")
+	captured := &sessionCapture{}
+	deps, _, stderr := testDeps(true, true, captured.runner)
+	deps = prefDepsWithXDG(deps, xdg)
+
+	if code := cli.Run([]string{path}, deps); code != 0 {
+		t.Fatalf("Run() = %d, want 0; stderr=%q", code, stderr.String())
+	}
+	if !captured.called {
+		t.Fatal("RunSession was not called")
+	}
+	if _, err := os.Stat(filepath.Join(xdg, "mdr", "config.toml")); !os.IsNotExist(err) {
+		t.Errorf("config stat error = %v, want not exist", err)
+	}
+	if _, err := os.Stat(filepath.Join(xdg, "mdr")); !os.IsNotExist(err) {
+		t.Errorf("mdr dir stat error = %v, want not exist", err)
+	}
+	if cli.DefaultDeps().Getenv == nil || cli.DefaultDeps().UserHomeDir == nil {
+		t.Error("DefaultDeps() Getenv/UserHomeDir = nil, want os.Getenv/os.UserHomeDir")
+	}
+}
+
+func TestRunCLIOverridesSingleSavedPreference(t *testing.T) {
+	t.Parallel()
+
+	xdg := t.TempDir()
+	prefWriteConfig(t, xdg, "theme = \"dark\"\nmax_width = 60\n")
+	path := writeDoc(t, "doc.md", strings.Repeat("a", 120)+"\n")
+	captured := &sessionCapture{}
+	deps, _, stderr := testDeps(true, true, captured.runner)
+	deps = prefDepsWithXDG(deps, xdg)
+
+	if code := cli.Run([]string{"--theme", "light", path}, deps); code != 0 {
+		t.Fatalf("Run() = %d, want 0; stderr=%q", code, stderr.String())
+	}
+	if !captured.called {
+		t.Fatal("RunSession was not called")
+	}
+
+	captured.session.Resize(100, 10)
+	lines := captured.session.VisibleLines()
+	joined := strings.Join(lines, "\n")
+	if !strings.Contains(joined, "48;2;250;250;248") {
+		t.Errorf("VisibleLines() = %q, want light bg from --theme override", joined)
+	}
+	stripped := prefStripANSI(joined)
+	if !strings.HasPrefix(stripped, strings.Repeat(" ", 20)) {
+		t.Errorf("stripped VisibleLines() = %q, want 20-space margin from saved max_width=60", stripped)
+	}
+	if strings.HasPrefix(stripped, strings.Repeat(" ", 30)) {
+		t.Errorf("stripped VisibleLines() = %q, should not use margin 30", stripped)
+	}
+}
+
+func TestRunInvalidCLIValues(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		args func(path string) []string
+	}{
+		{name: "invalid theme", args: func(path string) []string { return []string{"--theme", "bad", path} }},
+		{name: "invalid images", args: func(path string) []string { return []string{"--images", "kitty", path} }},
+		{name: "negative width equals form", args: func(path string) []string { return []string{"--width=-1", path} }},
+		{name: "negative width space form", args: func(path string) []string { return []string{"--width", "-1", path} }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			path := writeDoc(t, "doc.md", "# Hi\n")
+			captured := &sessionCapture{}
+			deps, stdout, stderr := testDeps(true, true, captured.runner)
+
+			if code := cli.Run(tt.args(path), deps); code != 1 {
+				t.Fatalf("Run() = %d, want 1; stderr=%q", code, stderr.String())
+			}
+			if captured.called {
+				t.Error("RunSession called, want not called")
+			}
+			if stdout.buf.Len() != 0 {
+				t.Errorf("stdout = %q, want empty", stdout.buf.String())
+			}
+			if stderr.Len() == 0 {
+				t.Errorf("stderr empty, want clear error")
+			}
+		})
+	}
+}
+
+func TestRunHelpWorksWithBrokenConfig(t *testing.T) {
+	t.Parallel()
+
+	xdg := t.TempDir()
+	prefWriteConfig(t, xdg, "theme = [\n")
+	captured := &sessionCapture{}
+	deps, stdout, stderr := testDeps(false, false, captured.runner)
+	deps = prefDepsWithXDG(deps, xdg)
+
+	if code := cli.Run([]string{"--help"}, deps); code != 0 {
+		t.Fatalf("Run(--help) = %d, want 0; stderr=%q", code, stderr.String())
+	}
+	out := stdout.buf.String()
+	for _, want := range []string{"--theme", "--no-hot-reload", "--images", "--width"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("help stdout = %q, want containing %q", out, want)
+		}
+	}
+}
+
+func TestRunHotReloadDisabledByPreference(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		config string
+		args   func(path string) []string
+	}{
+		{
+			name:   "saved false disables watcher",
+			config: "hot_reload = false\n",
+			args:   func(path string) []string { return []string{path} },
+		},
+		{
+			name:   "flag overrides saved true",
+			config: "hot_reload = true\n",
+			args:   func(path string) []string { return []string{"--no-hot-reload", path} },
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			xdg := t.TempDir()
+			prefWriteConfig(t, xdg, tt.config)
+			path := writeDoc(t, "doc.md", "# Hi\n")
+			captured := &sessionCapture{}
+			deps, _, stderr := testDeps(true, true, captured.runner)
+			deps = prefDepsWithXDG(deps, xdg)
+
+			if code := cli.Run(tt.args(path), deps); code != 0 {
+				t.Fatalf("Run() = %d, want 0; stderr=%q", code, stderr.String())
+			}
+			if !captured.called {
+				t.Fatal("RunSession was not called")
+			}
+			if len(captured.opts) != 0 {
+				t.Errorf("runner opts = %d, want 0 (no WithReloads)", len(captured.opts))
+			}
+		})
+	}
+}
+
+func TestRunImagesModesKeepPlaceholders(t *testing.T) {
+	t.Parallel()
+
+	for _, mode := range []string{"auto", "never", "sixel"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			path := filepath.Join(dir, "doc.md")
+			if err := os.WriteFile(path, []byte("![alt](a.png)\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "a.png"), []byte("img"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			captured := &sessionCapture{}
+			deps, _, stderr := testDeps(true, true, captured.runner)
+
+			if code := cli.Run([]string{"--images", mode, path}, deps); code != 0 {
+				t.Fatalf("Run() = %d, want 0; stderr=%q", code, stderr.String())
+			}
+			if !captured.called {
+				t.Fatal("RunSession was not called")
+			}
+			joined := prefStripANSI(strings.Join(captured.session.VisibleLines(), "\n"))
+			if !strings.Contains(joined, "[image: alt]") && !strings.Contains(joined, "[image unavailable: alt]") {
+				t.Errorf("VisibleLines() stripped = %q, want usable image placeholder", joined)
+			}
+		})
+	}
+}

@@ -12,6 +12,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/term"
 
+	"github.com/badiwidya/mdr/internal/config"
 	"github.com/badiwidya/mdr/internal/opener"
 	"github.com/badiwidya/mdr/internal/sanitize"
 	"github.com/badiwidya/mdr/internal/session"
@@ -29,6 +30,8 @@ type Deps struct {
 	IsTerminal   func(fd uintptr) bool
 	OpenTTY      func() (io.ReadCloser, error)
 	Getwd        func() (string, error)
+	Getenv       func(key string) string
+	UserHomeDir  func() (string, error)
 	RunSession   Runner
 	OpenExternal func(target string) error
 }
@@ -41,16 +44,76 @@ func DefaultDeps() Deps {
 		IsTerminal:   term.IsTerminal,
 		OpenTTY:      func() (io.ReadCloser, error) { return os.Open("/dev/tty") },
 		Getwd:        os.Getwd,
+		Getenv:       os.Getenv,
+		UserHomeDir:  os.UserHomeDir,
 		RunSession:   tui.Run,
 		OpenExternal: opener.Open,
 	}
+}
+
+type flagValues struct {
+	showVersion *bool
+	theme       *string
+	noHotReload *bool
+	images      *string
+	width       *int
+}
+
+func registerFlags(fs *flag.FlagSet) flagValues {
+	return flagValues{
+		showVersion: fs.Bool("version", false, "show version"),
+		theme:       fs.String("theme", "", "color theme (terminal, light, dark)"),
+		noHotReload: fs.Bool("no-hot-reload", false, "disable automatic file reload"),
+		images:      fs.String("images", "", "image mode (auto, never, sixel)"),
+		width:       fs.Int("width", config.DefaultMaxWidth, "maximum reading width in columns (0 for full width)"),
+	}
+}
+
+func (v flagValues) overrides(fs *flag.FlagSet) config.Overrides {
+	ov := config.Overrides{}
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "theme":
+			ov.Theme = v.theme
+		case "no-hot-reload":
+			ov.NoHotReload = *v.noHotReload
+		case "images":
+			ov.Images = v.images
+		case "width":
+			ov.MaxWidth = v.width
+		default:
+		}
+	})
+	return ov
+}
+
+func resolveConfig(deps Deps, ov config.Overrides) (config.Config, error) {
+	base, err := config.Load(deps.Getenv, deps.UserHomeDir)
+	if err != nil {
+		return config.Config{}, err
+	}
+	return config.ApplyOverrides(base, ov)
+}
+
+func resolveArgs(deps Deps, fs *flag.FlagSet, flags flagValues) (config.Config, []string, bool) {
+	cfg, err := resolveConfig(deps, flags.overrides(fs))
+	if err != nil {
+		writeError(deps.Stderr, err)
+		return config.Config{}, nil, false
+	}
+	posArgs := fs.Args()
+	if len(posArgs) > 1 {
+		writeError(deps.Stderr, errors.New("usage: mdr [file.md | dir] (at most one path)"))
+		return config.Config{}, nil, false
+	}
+	return cfg, posArgs, true
 }
 
 func Run(args []string, deps Deps) int {
 	fs := flag.NewFlagSet("mdr", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 
-	showVersion := fs.Bool("version", false, "show version")
+	flags := registerFlags(fs)
 
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -60,14 +123,13 @@ func Run(args []string, deps Deps) int {
 		writeError(deps.Stderr, err)
 		return 1
 	}
-	if *showVersion {
+	if *flags.showVersion {
 		writeVersion(deps.Stdout)
 		return 0
 	}
 
-	posArgs := fs.Args()
-	if len(posArgs) > 1 {
-		writeError(deps.Stderr, errors.New("usage: mdr [file.md | dir] (at most one path)"))
+	cfg, posArgs, ok := resolveArgs(deps, fs, flags)
+	if !ok {
 		return 1
 	}
 
@@ -95,7 +157,7 @@ func Run(args []string, deps Deps) int {
 	}
 
 	var runOpts []tui.Option
-	if doc.watchPath != "" {
+	if cfg.HotReload && doc.watchPath != "" {
 		watchCtx, cancelWatch := context.WithCancel(context.Background())
 		defer cancelWatch()
 		if reloads, err := watch.File(watchCtx, doc.watchPath); err == nil {
@@ -104,6 +166,8 @@ func Run(args []string, deps Deps) int {
 	}
 
 	sess := session.New(doc.content, 0, 0)
+	sess.SetTheme(cfg.Theme)
+	sess.SetMaxWidth(cfg.MaxWidth)
 	sess.SetDocumentName(doc.name)
 	sess.SetBaseDir(doc.baseDir)
 	if deps.OpenExternal != nil {
@@ -197,8 +261,12 @@ func writeUsage(w io.Writer) {
 Open a Markdown file, a directory's README.md, piped standard input, or README.md in the working directory.
 
 Options:
-  -h, --help     Show this help message and exit
-  --version      Print version information and exit
+  -h, --help         Show this help message and exit
+  --version          Print version information and exit
+  --theme string     color theme (terminal, light, dark)
+  --no-hot-reload    disable automatic file reload
+  --images string    image mode (auto, never, sixel)
+  --width int        maximum reading width in columns (0 for full width) (default 100)
 `)
 }
 
