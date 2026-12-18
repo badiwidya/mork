@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"path"
 	"strings"
+	"unicode"
 
 	"github.com/rivo/uniseg"
 	"github.com/yuin/goldmark"
@@ -37,6 +38,7 @@ type inlineSpan struct {
 
 type block struct {
 	kind           blockKind
+	headingID      string
 	level          int
 	quoteDepth     int
 	listPrefix     string
@@ -49,6 +51,33 @@ type block struct {
 
 type document struct {
 	blocks []block
+}
+
+func (d document) headingBlockIndex(fragment string) (int, bool) {
+	want := strings.ToLower(strings.TrimSpace(fragment))
+	want = strings.ReplaceAll(want, " ", "-")
+	if want == "" {
+		return 0, false
+	}
+	for i, b := range d.blocks {
+		if b.kind == blockHeading && b.headingID == want {
+			return i, true
+		}
+	}
+	return 0, false
+}
+
+func slugifyHeading(text string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(text) {
+		switch {
+		case unicode.IsLetter(r), unicode.IsNumber(r), r == '_', r == '-':
+			b.WriteRune(r)
+		case r == ' ':
+			b.WriteRune('-')
+		}
+	}
+	return b.String()
 }
 
 var markdownParser = goldmark.New(
@@ -67,14 +96,15 @@ func parseDocument(content []byte) document {
 	src := []byte(clean)
 	root := markdownParser.Parser().Parse(text.NewReader(src))
 
-	extractor := &blockExtractor{src: src}
+	extractor := &blockExtractor{src: src, headingCounts: map[string]int{}}
 	extractor.extractBlocks(root, 0)
 	return document{blocks: extractor.blocks}
 }
 
 type blockExtractor struct {
-	src    []byte
-	blocks []block
+	src           []byte
+	blocks        []block
+	headingCounts map[string]int
 }
 
 func (e *blockExtractor) extractBlocks(parent ast.Node, quoteDepth int) {
@@ -86,11 +116,13 @@ func (e *blockExtractor) extractBlocks(parent ast.Node, quoteDepth int) {
 func (e *blockExtractor) extractBlock(child ast.Node, quoteDepth int) {
 	switch n := child.(type) {
 	case *ast.Heading:
+		spans := extractInlines(n, e.src)
 		e.blocks = append(e.blocks, block{
 			kind:       blockHeading,
+			headingID:  e.headingID(spans),
 			level:      min(6, max(1, n.Level)),
 			quoteDepth: quoteDepth,
-			spans:      extractInlines(n, e.src),
+			spans:      spans,
 		})
 	case *ast.Paragraph, *ast.TextBlock:
 		e.blocks = append(e.blocks, block{
@@ -119,6 +151,23 @@ type listContext struct {
 	quoteDepth  int
 	indent      int
 	tightParent bool
+}
+
+func (e *blockExtractor) headingID(spans []inlineSpan) string {
+	var text strings.Builder
+	for _, span := range spans {
+		text.WriteString(span.text)
+	}
+	base := slugifyHeading(text.String())
+	if base == "" {
+		return ""
+	}
+	count := e.headingCounts[base]
+	e.headingCounts[base] = count + 1
+	if count == 0 {
+		return base
+	}
+	return fmt.Sprintf("%s-%d", base, count)
 }
 
 func (e *blockExtractor) extractList(n *ast.List, ctx listContext) {

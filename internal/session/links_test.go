@@ -456,8 +456,6 @@ func TestLinkUnsupportedDestinationsLeavePreview(t *testing.T) {
 		{name: "ftp URL", dest: "ftp://example.com/a", want: "unsupported link destination"},
 		{name: "http URL without host", dest: "http://", want: "unsupported link destination"},
 		{name: "https URL without host", dest: "https:nohost", want: "unsupported link destination"},
-		{name: "fragment only", dest: "#heading", want: "unsupported link destination"},
-		{name: "cross-document fragment", dest: "other.md#sec", want: "unsupported link destination"},
 		{name: "query string", dest: "other.md?x=1", want: "unsupported link destination"},
 		{name: "scheme-relative URL", dest: "//example.com/a.md", want: "unsupported link destination"},
 		{name: "malformed URL escape", dest: "%zz.md", want: "unsupported link destination"},

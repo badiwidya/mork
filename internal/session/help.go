@@ -9,6 +9,7 @@ var helpEntries = []string{
 	"  Ctrl+f / Ctrl+b       Scroll down / up one viewport",
 	"  gg / G                Jump to start / end of document",
 	"  h / l                 Go back / forward in history",
+	"  ]h / [h               Jump to next / previous heading",
 	"  ?                     Open this help",
 	"  q / Esc               Close help (q quits while reading)",
 }

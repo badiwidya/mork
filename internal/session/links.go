@@ -18,14 +18,16 @@ type linkKind uint8
 const (
 	linkUnknown linkKind = iota
 	linkLocalMarkdown
+	linkSameDocAnchor
 	linkExternalURL
 	linkExternalPDF
 	linkExternalImage
 )
 
 type resolvedLink struct {
-	kind   linkKind
-	target string
+	kind     linkKind
+	target   string
+	fragment string
 }
 
 var errUnsupportedDestination = errors.New("unsupported link destination")
@@ -61,11 +63,14 @@ func resolveSchemeLink(u *url.URL, trimmed string) (resolvedLink, error) {
 }
 
 func resolveLocalLink(baseDir string, u *url.URL, trimmed string) (resolvedLink, error) {
-	if strings.ContainsAny(trimmed, "#?") {
+	if strings.Contains(trimmed, "?") || u.Host != "" || u.Opaque != "" {
 		return resolvedLink{}, unsupportedDestinationError(trimmed)
 	}
-	if u.Host != "" || u.Opaque != "" || u.Path == "" {
-		return resolvedLink{}, unsupportedDestinationError(trimmed)
+	if u.Path == "" {
+		if u.Fragment == "" || !strings.HasPrefix(trimmed, "#") {
+			return resolvedLink{}, unsupportedDestinationError(trimmed)
+		}
+		return resolvedLink{kind: linkSameDocAnchor, fragment: u.Fragment}, nil
 	}
 	target := resolveLocalPath(baseDir, u.Path)
 	kind := linkLocalMarkdown
@@ -74,6 +79,13 @@ func resolveLocalLink(baseDir string, u *url.URL, trimmed string) (resolvedLink,
 		kind = linkExternalPDF
 	case isImageExt(target):
 		kind = linkExternalImage
+	}
+	hasFragment := u.Fragment != "" || strings.HasSuffix(trimmed, "#")
+	if hasFragment {
+		if u.Fragment == "" || kind != linkLocalMarkdown {
+			return resolvedLink{}, unsupportedDestinationError(trimmed)
+		}
+		return resolvedLink{kind: linkLocalMarkdown, target: target, fragment: u.Fragment}, nil
 	}
 	if kind != linkLocalMarkdown {
 		safeTarget, err := validateLocalExternalFile(target)

@@ -299,11 +299,11 @@ func TestSessionHelpOverlayAndDismiss(t *testing.T) {
 		t.Run(dismiss, func(t *testing.T) {
 			t.Parallel()
 
-			s := session.New(navDocContent(11), 60, 10)
+			s := session.New(navDocContent(11), 60, 11)
 			s.SetDocumentName("README.md")
 			navPress(t, s, "j", "j", "j", "j", "j", "j")
 			before := s.VisibleLines()
-			if !reflect.DeepEqual(before, navDisplayedLines(11)[6:15]) {
+			if !reflect.DeepEqual(before, navDisplayedLines(11)[6:16]) {
 				t.Fatalf("setup VisibleLines() = %q, want offset 6 viewport", before)
 			}
 

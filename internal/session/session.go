@@ -34,7 +34,7 @@ type Session struct {
 	height        int
 	offset        int
 	visitIndex    int
-	pendingG      bool
+	pendingKey    string
 	helpOpen      bool
 	hasAnchor     bool
 }
@@ -83,7 +83,9 @@ func (s *Session) HandleClick(x, y int) {
 	}
 	switch resolved.kind {
 	case linkLocalMarkdown:
-		s.openLocalMarkdown(resolved.target)
+		s.openLocalMarkdown(resolved.target, resolved.fragment)
+	case linkSameDocAnchor:
+		s.followSameDocAnchor(resolved.fragment)
 	case linkExternalURL, linkExternalPDF, linkExternalImage:
 		s.openExternalTarget(resolved.target)
 	default:
@@ -91,13 +93,59 @@ func (s *Session) HandleClick(x, y int) {
 	}
 }
 
-func (s *Session) openLocalMarkdown(targetPath string) {
+func (s *Session) followSameDocAnchor(fragment string) {
+	blockIdx, ok := s.doc.headingBlockIndex(fragment)
+	if !ok {
+		s.feedback = sanitize.Diagnostic(fmt.Sprintf("heading not found: #%s", fragment))
+		return
+	}
+	s.saveCurrentVisit()
+	next := visit{
+		doc:       s.doc,
+		docName:   s.docName,
+		baseDir:   s.baseDir,
+		anchor:    lineAnchor{blockIdx: blockIdx, textOffset: 0},
+		hasAnchor: true,
+	}
+	s.visits = append(s.visits[:s.visitIndex+1], next)
+	s.visitIndex++
+	s.restoreVisit(next)
+	s.pendingKey = ""
+	s.feedback = ""
+}
+
+func (s *Session) openLocalMarkdown(targetPath, fragment string) {
 	content, err := source.LoadFile(targetPath)
 	if err != nil {
 		s.feedback = sanitize.Diagnostic(err.Error())
 		return
 	}
-	s.openDocument(targetPath, content)
+	doc := parseDocument(content)
+	var anchor lineAnchor
+	hasAnchor := false
+	if fragment != "" {
+		blockIdx, ok := doc.headingBlockIndex(fragment)
+		if !ok {
+			s.feedback = sanitize.Diagnostic(fmt.Sprintf("heading not found: #%s", fragment))
+			return
+		}
+		anchor = lineAnchor{blockIdx: blockIdx, textOffset: 0}
+		hasAnchor = true
+	}
+	s.saveCurrentVisit()
+	clean := filepath.Clean(targetPath)
+	next := visit{
+		doc:       doc,
+		anchor:    anchor,
+		docName:   sanitize.Diagnostic(filepath.Base(clean)),
+		baseDir:   filepath.Dir(clean),
+		hasAnchor: hasAnchor,
+	}
+	s.visits = append(s.visits[:s.visitIndex+1], next)
+	s.visitIndex++
+	s.restoreVisit(next)
+	s.pendingKey = ""
+	s.feedback = ""
 }
 
 func (s *Session) openExternalTarget(target string) {
@@ -124,21 +172,6 @@ func (s *Session) rebuildLayout() {
 	} else {
 		s.layout = layout{}
 	}
-}
-
-func (s *Session) openDocument(targetPath string, content []byte) {
-	s.saveCurrentVisit()
-	clean := filepath.Clean(targetPath)
-	next := visit{
-		doc:     parseDocument(content),
-		docName: sanitize.Diagnostic(filepath.Base(clean)),
-		baseDir: filepath.Dir(clean),
-	}
-	s.visits = append(s.visits[:s.visitIndex+1], next)
-	s.visitIndex++
-	s.restoreVisit(next)
-	s.pendingG = false
-	s.feedback = ""
 }
 
 func (s *Session) currentAnchor() (lineAnchor, bool) {
@@ -198,7 +231,7 @@ func (s *Session) moveTo(target int) {
 	s.saveCurrentVisit()
 	s.visitIndex = target
 	s.restoreVisit(s.visits[s.visitIndex])
-	s.pendingG = false
+	s.pendingKey = ""
 	s.feedback = ""
 }
 
@@ -216,7 +249,7 @@ func (s *Session) ReloadFailed(err error) {
 	if err == nil {
 		return
 	}
-	if !s.helpOpen && !s.pendingG {
+	if !s.helpOpen && s.pendingKey == "" {
 		s.feedback = ""
 	}
 	s.reloadWarning = "reload failed: " + sanitize.Diagnostic(err.Error())
@@ -353,23 +386,35 @@ func (s *Session) handleHelpKey(key string) bool {
 }
 
 func (s *Session) handleReadingKey(key string) bool {
-	if key == "g" {
-		if s.pendingG {
-			s.pendingG = false
+	if s.pendingKey != "" {
+		switch {
+		case s.pendingKey == "g" && key == "g":
+			s.pendingKey = ""
 			s.feedback = ""
 			s.setOffset(0)
 			return false
-		}
-		s.pendingG = true
-		s.feedback = "g"
-		return false
-	}
-	if s.pendingG {
-		s.pendingG = false
-		s.feedback = ""
-		if key == "esc" {
+		case s.pendingKey == "]" && key == "h":
+			s.pendingKey = ""
+			s.feedback = ""
+			s.stepHeading(1)
+			return false
+		case s.pendingKey == "[" && key == "h":
+			s.pendingKey = ""
+			s.feedback = ""
+			s.stepHeading(-1)
+			return false
+		case key == "esc":
+			s.pendingKey = ""
+			s.feedback = ""
 			return false
 		}
+		s.pendingKey = ""
+		s.feedback = ""
+	}
+	if key == "g" || key == "]" || key == "[" {
+		s.pendingKey = key
+		s.feedback = key
+		return false
 	}
 
 	switch key {
@@ -398,6 +443,34 @@ func (s *Session) handleReadingKey(key string) bool {
 		s.goForward()
 	}
 	return false
+}
+
+func (s *Session) stepHeading(dir int) {
+	if len(s.layout.lines) == 0 {
+		return
+	}
+	lines := make([]int, 0, len(s.doc.blocks))
+	for i, b := range s.doc.blocks {
+		if b.kind != blockHeading {
+			continue
+		}
+		lines = append(lines, s.layout.lineForAnchor(lineAnchor{blockIdx: i, textOffset: 0}))
+	}
+	if dir > 0 {
+		for _, line := range lines {
+			if line > s.offset {
+				s.setOffset(line)
+				return
+			}
+		}
+		return
+	}
+	for _, line := range slices.Backward(lines) {
+		if line < s.offset {
+			s.setOffset(line)
+			return
+		}
+	}
 }
 
 func (s *Session) maxOffset() int {
