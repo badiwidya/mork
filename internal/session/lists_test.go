@@ -4,41 +4,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/rivo/uniseg"
 
 	"github.com/badiwidya/mdr/internal/session"
 )
-
-func listWriteFile(t *testing.T, path, content string) {
-	t.Helper()
-
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatalf("MkdirAll(%q) error = %v", filepath.Dir(path), err)
-	}
-	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
-		t.Fatalf("WriteFile(%q) error = %v", path, err)
-	}
-}
-
-func listStripANSI(s string) string {
-	var b strings.Builder
-	for i := 0; i < len(s); {
-		if s[i] == '\x1b' && i+1 < len(s) && s[i+1] == '[' {
-			j := i + 2
-			for j < len(s) && (s[j] < 0x40 || s[j] > 0x7e) {
-				j++
-			}
-			i = j + 1
-			continue
-		}
-		b.WriteByte(s[i])
-		i++
-	}
-	return b.String()
-}
 
 func TestListUnorderedAndOrderedMarkers(t *testing.T) {
 	t.Parallel()
@@ -182,7 +153,7 @@ func TestListWrappedContinuationAlignment(t *testing.T) {
 			t.Fatal("VisibleLines() = [], want rendered lines")
 		}
 		for _, line := range got {
-			if w := uniseg.StringWidth(listStripANSI(line)); w > 3 {
+			if w := uniseg.StringWidth(stripANSI(line)); w > 3 {
 				t.Errorf("line %q width = %d, want <= 3", line, w)
 			}
 		}
@@ -205,31 +176,7 @@ func TestListWrappedContinuationAlignment(t *testing.T) {
 			t.Run(tt.name, func(t *testing.T) {
 				t.Parallel()
 
-				dir := t.TempDir()
-				listWriteFile(t, filepath.Join(dir, "a.md"), "# Target\n")
-				s := session.New([]byte("- See [guide](a.md)\n"), 40, 6)
-				s.SetBaseDir(dir)
-				s.SetDocumentName("README.md")
-				before := s.VisibleLines()
-				beforeStatus := s.StatusLine()
-
-				s.HandleClick(tt.x, 0)
-
-				if tt.want == "" {
-					if got := s.VisibleLines(); !slices.Equal(got, before) {
-						t.Errorf("VisibleLines() = %q, want unchanged %q", got, before)
-					}
-					if got := s.StatusLine(); got != beforeStatus {
-						t.Errorf("StatusLine() = %q, want unchanged %q", got, beforeStatus)
-					}
-					return
-				}
-				if joined := strings.Join(s.VisibleLines(), "\n"); !strings.Contains(joined, "Target") {
-					t.Errorf("VisibleLines() = %q, want containing Target", s.VisibleLines())
-				}
-				if status := s.StatusLine(); !strings.Contains(status, tt.want) {
-					t.Errorf("StatusLine() = %q, want containing %q", status, tt.want)
-				}
+				assertListLinkClick(t, "- See [guide](a.md)\n", 40, tt.x, 0, tt.want)
 			})
 		}
 	})
@@ -257,31 +204,7 @@ func TestListWrappedContinuationAlignment(t *testing.T) {
 			t.Run(tt.name, func(t *testing.T) {
 				t.Parallel()
 
-				dir := t.TempDir()
-				listWriteFile(t, filepath.Join(dir, "a.md"), "# Target\n")
-				s := session.New([]byte("- See [alpha beta](a.md) more words here\n"), 14, 6)
-				s.SetBaseDir(dir)
-				s.SetDocumentName("README.md")
-				before := s.VisibleLines()
-				beforeStatus := s.StatusLine()
-
-				s.HandleClick(tt.x, tt.y)
-
-				if tt.want == "" {
-					if got := s.VisibleLines(); !slices.Equal(got, before) {
-						t.Errorf("VisibleLines() = %q, want unchanged %q", got, before)
-					}
-					if got := s.StatusLine(); got != beforeStatus {
-						t.Errorf("StatusLine() = %q, want unchanged %q", got, beforeStatus)
-					}
-					return
-				}
-				if joined := strings.Join(s.VisibleLines(), "\n"); !strings.Contains(joined, "Target") {
-					t.Errorf("VisibleLines() = %q, want containing Target", s.VisibleLines())
-				}
-				if status := s.StatusLine(); !strings.Contains(status, tt.want) {
-					t.Errorf("StatusLine() = %q, want containing %q", status, tt.want)
-				}
+				assertListLinkClick(t, "- See [alpha beta](a.md) more words here\n", 14, tt.x, tt.y, tt.want)
 			})
 		}
 	})
@@ -291,13 +214,32 @@ func TestListWrappedContinuationAlignment(t *testing.T) {
 
 		content := "- Alpha one two three\n- Beta four five six\n- Gamma seven eight nine\n"
 		s := session.New([]byte(content), 24, 3)
-		reflowScrollUntilTopContains(t, s, "Beta")
+		scrollUntilTopContains(t, s, "Beta")
 
 		s.Resize(12, 3)
-		reflowWantTopContains(t, s, "Beta")
+		wantTopContains(t, s, "Beta")
 		s.Resize(24, 3)
-		reflowWantTopContains(t, s, "Beta")
+		wantTopContains(t, s, "Beta")
 	})
+}
+
+func assertListLinkClick(t *testing.T, content string, width, x, y int, want string) {
+	t.Helper()
+
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "a.md"), "# Target\n")
+	s := newLinkedSession(dir, "README.md", content, width)
+	before := s.VisibleLines()
+	beforeStatus := s.StatusLine()
+
+	s.HandleClick(x, y)
+	if want == "" {
+		wantUnchanged(t, s, before)
+		wantStatusUnchanged(t, s, beforeStatus)
+		return
+	}
+	wantVisibleContains(t, s, "Target")
+	wantStatusContains(t, s, want)
 }
 
 func TestListTaskStatesDistinctAndReadOnly(t *testing.T) {
@@ -362,7 +304,7 @@ func TestListTaskStatesDistinctAndReadOnly(t *testing.T) {
 		dir := t.TempDir()
 		path := filepath.Join(dir, "tasks.md")
 		content := "- [ ] Open task\n- [x] Done task\n- [X] Also done\n"
-		listWriteFile(t, path, content)
+		writeFile(t, path, content)
 
 		s := session.New([]byte(content), 40, 10)
 		before := s.VisibleLines()

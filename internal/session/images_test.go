@@ -1,7 +1,6 @@
 package session_test
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,7 +12,7 @@ import (
 
 func imagePlainText(t *testing.T, s *session.Session) string {
 	t.Helper()
-	return listStripANSI(linkJoined(s))
+	return stripANSI(joinedVisible(s))
 }
 
 func imageWantTextContains(t *testing.T, s *session.Session, want string) {
@@ -80,9 +79,9 @@ func TestImagePlaceholderLabels(t *testing.T) {
 
 			dir := t.TempDir()
 			for _, file := range tt.files {
-				linkWriteFile(t, filepath.Join(dir, file), "img\n")
+				writeFile(t, filepath.Join(dir, file), "img\n")
 			}
-			s := linkNewSession(dir, "README.md", tt.content, 80)
+			s := newLinkedSession(dir, "README.md", tt.content, 80)
 			for _, want := range tt.want {
 				imageWantTextContains(t, s, want)
 			}
@@ -148,10 +147,10 @@ func TestImageLocalClickOpensViewer(t *testing.T) {
 
 			dir := t.TempDir()
 			for _, file := range tt.files {
-				linkWriteFile(t, filepath.Join(dir, file), "img\n")
+				writeFile(t, filepath.Join(dir, file), "img\n")
 			}
-			recorder := &linkOpenerRecorder{}
-			s := linkNewSession(dir, "README.md", tt.content, 80)
+			recorder := &openerRecorder{}
+			s := newLinkedSession(dir, "README.md", tt.content, 80)
 			s.SetExternalOpener(recorder.open)
 			before := s.VisibleLines()
 			s.HandleClick(tt.x, 0)
@@ -159,8 +158,8 @@ func TestImageLocalClickOpensViewer(t *testing.T) {
 			if tt.want != nil {
 				want = []string{filepath.Join(append([]string{dir}, tt.want...)...)}
 			}
-			linkWantOpenerCalls(t, recorder, want)
-			linkWantUnchanged(t, s, before)
+			wantOpenerCalls(t, recorder, want)
+			wantUnchanged(t, s, before)
 		})
 	}
 }
@@ -173,38 +172,38 @@ func TestImageMissingMarkedUnavailable(t *testing.T) {
 		t.Fatalf("Mkdir(missing_dir) error = %v", err)
 	}
 
-	recorder := &linkOpenerRecorder{}
+	recorder := &openerRecorder{}
 	content := "Before ![Ghost](missing.png) after.\n\n![](missing_dir)\n"
-	s := linkNewSession(dir, "README.md", content, 200)
+	s := newLinkedSession(dir, "README.md", content, 200)
 	s.SetExternalOpener(recorder.open)
 	imageWantTextContains(t, s, "Before [image unavailable: Ghost] after.")
 	imageWantTextContains(t, s, "[image unavailable: missing_dir]")
 
 	before := s.VisibleLines()
 	s.HandleClick(57, 0)
-	linkWantOpenerCalls(t, recorder, nil)
-	linkWantUnchanged(t, s, before)
-	linkWantStatusContains(t, s, "README.md", "does not exist")
+	wantOpenerCalls(t, recorder, nil)
+	wantUnchanged(t, s, before)
+	wantStatusContains(t, s, "README.md", "does not exist")
 }
 
 func TestImageRemotePlaceholderAndClick(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	recorder := &linkOpenerRecorder{}
+	recorder := &openerRecorder{}
 	content := "![Logo](https://example.com/logo.png?x=1)\n\n![](http://example.com/a.jpg)\n"
-	s := linkNewSession(dir, "README.md", content, 80)
+	s := newLinkedSession(dir, "README.md", content, 80)
 	s.SetExternalOpener(recorder.open)
 
 	imageWantTextContains(t, s, "[image: Logo]")
 	imageWantTextContains(t, s, "[image: a.jpg]")
-	linkWantOpenerCalls(t, recorder, nil)
+	wantOpenerCalls(t, recorder, nil)
 
 	s.HandleClick(0, 0)
-	linkWantOpenerCalls(t, recorder, []string{"https://example.com/logo.png?x=1"})
+	wantOpenerCalls(t, recorder, []string{"https://example.com/logo.png?x=1"})
 
 	s.HandleClick(0, 2)
-	linkWantOpenerCalls(t, recorder, []string{
+	wantOpenerCalls(t, recorder, []string{
 		"https://example.com/logo.png?x=1",
 		"http://example.com/a.jpg",
 	})
@@ -214,23 +213,23 @@ func TestImageWrappedInLinkOpensOuterLink(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	linkWriteFile(t, filepath.Join(dir, "badge.svg"), "<svg/>\n")
+	writeFile(t, filepath.Join(dir, "badge.svg"), "<svg/>\n")
 
-	recorder := &linkOpenerRecorder{}
-	s := linkNewSession(dir, "README.md", "[![Badge](badge.svg)](https://example.com/build)\n", 80)
+	recorder := &openerRecorder{}
+	s := newLinkedSession(dir, "README.md", "[![Badge](badge.svg)](https://example.com/build)\n", 80)
 	s.SetExternalOpener(recorder.open)
 	imageWantTextContains(t, s, "[image: Badge]")
 
 	s.HandleClick(0, 0)
-	linkWantOpenerCalls(t, recorder, []string{"https://example.com/build"})
+	wantOpenerCalls(t, recorder, []string{"https://example.com/build"})
 }
 
 func TestImageWrappedMissingInnerOpensOuterLink(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	recorder := &linkOpenerRecorder{}
-	s := linkNewSession(dir, "README.md", "[![Badge](missing.png)](https://example.com/build)\n", 80)
+	recorder := &openerRecorder{}
+	s := newLinkedSession(dir, "README.md", "[![Badge](missing.png)](https://example.com/build)\n", 80)
 	s.SetExternalOpener(recorder.open)
 	imageWantTextContains(t, s, "[image: Badge]")
 	if got := imagePlainText(t, s); strings.Contains(got, "[image unavailable:") {
@@ -238,7 +237,7 @@ func TestImageWrappedMissingInnerOpensOuterLink(t *testing.T) {
 	}
 
 	s.HandleClick(0, 0)
-	linkWantOpenerCalls(t, recorder, []string{"https://example.com/build"})
+	wantOpenerCalls(t, recorder, []string{"https://example.com/build"})
 }
 
 func TestImageAutomaticReadBoundary(t *testing.T) {
@@ -249,8 +248,8 @@ func TestImageAutomaticReadBoundary(t *testing.T) {
 	if err := os.MkdirAll(sub, 0o755); err != nil {
 		t.Fatalf("MkdirAll(sub) error = %v", err)
 	}
-	linkWriteFile(t, filepath.Join(dir, "outside.png"), "img\n")
-	linkWriteFile(t, filepath.Join(sub, "inside.png"), "img\n")
+	writeFile(t, filepath.Join(dir, "outside.png"), "img\n")
+	writeFile(t, filepath.Join(sub, "inside.png"), "img\n")
 	imageSymlink(t, filepath.Join("..", "outside.png"), filepath.Join(sub, "esc-exist.png"))
 	imageSymlink(t, filepath.Join("..", "nope.png"), filepath.Join(sub, "esc-miss.png"))
 	imageSymlink(t, "inside-missing.png", filepath.Join(sub, "in-miss.png"))
@@ -262,7 +261,7 @@ func TestImageAutomaticReadBoundary(t *testing.T) {
 		absMissing,
 	)
 
-	recorder := &linkOpenerRecorder{}
+	recorder := &openerRecorder{}
 	s := session.New([]byte(content), 80, 20)
 	s.SetBaseDir(sub)
 	s.SetDocumentName("README.md")
@@ -275,13 +274,13 @@ func TestImageAutomaticReadBoundary(t *testing.T) {
 	} {
 		imageWantTextContains(t, s, want)
 	}
-	linkWantOpenerCalls(t, recorder, nil)
+	wantOpenerCalls(t, recorder, nil)
 
 	s.HandleClick(0, 2)
-	linkWantOpenerCalls(t, recorder, []string{filepath.Join(dir, "outside.png")})
+	wantOpenerCalls(t, recorder, []string{filepath.Join(dir, "outside.png")})
 
 	s.HandleClick(0, 6)
-	linkWantOpenerCalls(t, recorder, []string{
+	wantOpenerCalls(t, recorder, []string{
 		filepath.Join(dir, "outside.png"),
 		filepath.Join(sub, "esc-exist.png"),
 	})
@@ -292,54 +291,22 @@ func TestImageClickPreservesPositionHistoryAndSanitizesErrors(t *testing.T) {
 
 	dir := t.TempDir()
 	guide := "# Guide\n\nFiller one\n\n![Diag](diag.png)\n\nTail one\n\nTail two\n\nTail three\n\nTail four\n"
-	linkWriteFile(t, filepath.Join(dir, "guide.md"), guide)
-	linkWriteFile(t, filepath.Join(dir, "diag.png"), "img\n")
+	writeFile(t, filepath.Join(dir, "guide.md"), guide)
+	writeFile(t, filepath.Join(dir, "diag.png"), "img\n")
 
-	recorder := &linkOpenerRecorder{}
-	s := linkNewSession(dir, "README.md", "[guide](guide.md)\n", 80)
+	recorder := &openerRecorder{}
+	s := newLinkedSession(dir, "README.md", "[guide](guide.md)\n", 80)
 	s.SetExternalOpener(recorder.open)
 	s.HandleClick(0, 0)
-	linkWantVisibleContains(t, s, "Guide")
-	linkWantStatusContains(t, s, "guide.md")
+	wantVisibleContains(t, s, "Guide")
+	wantStatusContains(t, s, "guide.md")
 
-	for range 4 {
-		s.HandleKey("j")
-	}
-	before := s.VisibleLines()
+	pressKeys(t, s, "j", "j", "j", "j")
 	imageWantTextContains(t, s, "[image: Diag]")
-	wantDiag := filepath.Join(dir, "diag.png")
-
-	s.HandleClick(0, 0)
-	linkWantOpenerCalls(t, recorder, []string{wantDiag})
-	linkWantUnchanged(t, s, before)
-
-	recorder.err = errors.New("fail \x1b[31mred\x1b[0m\r\nnext")
-	s.HandleClick(0, 0)
-	linkWantUnchanged(t, s, before)
-	linkWantStatusContains(t, s, "guide.md", "fail red")
-	if status := s.StatusLine(); strings.ContainsAny(status, "\x1b\r\n") {
-		t.Errorf("StatusLine() = %q, want no escape, CR, or newline", status)
-	}
-
-	s.SetExternalOpener(nil)
-	s.HandleClick(0, 0)
-	linkWantUnchanged(t, s, before)
-	linkWantStatusContains(t, s, "guide.md", "external viewer unavailable")
-
-	recorder.err = nil
-	s.SetExternalOpener(recorder.open)
-	s.HandleClick(0, 0)
-	linkWantOpenerCalls(t, recorder, []string{wantDiag, wantDiag, wantDiag})
-	linkWantUnchanged(t, s, before)
-	if status := s.StatusLine(); strings.Contains(status, "unavailable") || strings.Contains(status, "fail red") {
-		t.Errorf("StatusLine() = %q, want stale error cleared after successful open", status)
-	}
-
-	s.HandleKey("h")
-	linkWantVisibleContains(t, s, "guide")
-	linkWantStatusContains(t, s, "README.md")
-
-	s.HandleKey("l")
-	linkWantUnchanged(t, s, before)
-	linkWantStatusContains(t, s, "guide.md")
+	assertExternalOpenPreservesState(t, s, recorder, externalOpenCheck{
+		target:   filepath.Join(dir, "diag.png"),
+		errMsg:   "fail \x1b[31mred\x1b[0m\r\nnext",
+		wantErr:  "fail red",
+		staleErr: "fail red",
+	})
 }

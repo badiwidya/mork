@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"reflect"
 	"runtime"
 	"strings"
 	"syscall"
@@ -16,88 +15,33 @@ import (
 	"github.com/badiwidya/mdr/internal/session"
 )
 
-func linkWriteFile(t *testing.T, path, content string) {
-	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatalf("MkdirAll(%q) error = %v", filepath.Dir(path), err)
-	}
-	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
-		t.Fatalf("WriteFile(%q) error = %v", path, err)
-	}
-}
-
-func linkNewSession(dir, name, content string, width int) *session.Session {
-	s := session.New([]byte(content), width, 6)
-	s.SetBaseDir(dir)
-	s.SetDocumentName(name)
-	return s
-}
-
-func linkJoined(s *session.Session) string {
-	return strings.Join(s.VisibleLines(), "\n")
-}
-
-func linkWantVisibleContains(t *testing.T, s *session.Session, want string) {
-	t.Helper()
-	if got := linkJoined(s); !strings.Contains(got, want) {
-		t.Errorf("VisibleLines() = %q, want containing %q", got, want)
-	}
-}
-
-func linkWantStatusContains(t *testing.T, s *session.Session, wants ...string) {
-	t.Helper()
-	status := s.StatusLine()
-	if strings.Contains(status, "\x1b") {
-		t.Errorf("StatusLine() = %q, want no escape sequence", status)
-	}
-	for _, want := range wants {
-		if !strings.Contains(status, want) {
-			t.Errorf("StatusLine() = %q, want containing %q", status, want)
-		}
-	}
-}
-
-func linkWantUnchanged(t *testing.T, s *session.Session, before []string) {
-	t.Helper()
-	if got := s.VisibleLines(); !reflect.DeepEqual(got, before) {
-		t.Errorf("VisibleLines() = %q, want unchanged %q", got, before)
-	}
-}
-
-func linkWantStatusUnchanged(t *testing.T, s *session.Session, before string) {
-	t.Helper()
-	if got := s.StatusLine(); got != before {
-		t.Errorf("StatusLine() = %q, want unchanged %q", got, before)
-	}
-}
-
 func TestLinkRelativeNestedAndChaining(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	linkWriteFile(t, filepath.Join(dir, "sub", "deep", "leaf.md"), "# Leaf\n")
-	linkWriteFile(t, filepath.Join(dir, "sub", "guide.md"), "# Guide\n\n[leaf](deep/leaf.md)\n")
+	writeFile(t, filepath.Join(dir, "sub", "deep", "leaf.md"), "# Leaf\n")
+	writeFile(t, filepath.Join(dir, "sub", "guide.md"), "# Guide\n\n[leaf](deep/leaf.md)\n")
 
-	s := linkNewSession(dir, "README.md", "[guide](sub/guide.md)\n", 80)
+	s := newLinkedSession(dir, "README.md", "[guide](sub/guide.md)\n", 80)
 	s.HandleClick(0, 0)
-	linkWantVisibleContains(t, s, "Guide")
-	linkWantStatusContains(t, s, "guide.md")
+	wantVisibleContains(t, s, "Guide")
+	wantStatusContains(t, s, "guide.md")
 
 	s.HandleClick(0, 2)
-	linkWantVisibleContains(t, s, "Leaf")
-	linkWantStatusContains(t, s, "leaf.md")
+	wantVisibleContains(t, s, "Leaf")
+	wantStatusContains(t, s, "leaf.md")
 }
 
 func TestLinkParentDirectoryOutsideOriginal(t *testing.T) {
 	t.Parallel()
 
 	root := t.TempDir()
-	linkWriteFile(t, filepath.Join(root, "outside.md"), "# Outside\n")
+	writeFile(t, filepath.Join(root, "outside.md"), "# Outside\n")
 
-	s := linkNewSession(filepath.Join(root, "dir", "sub"), "guide.md", "[outside](../../outside.md)\n", 80)
+	s := newLinkedSession(filepath.Join(root, "dir", "sub"), "guide.md", "[outside](../../outside.md)\n", 80)
 	s.HandleClick(0, 0)
-	linkWantVisibleContains(t, s, "Outside")
-	linkWantStatusContains(t, s, "outside.md")
+	wantVisibleContains(t, s, "Outside")
+	wantStatusContains(t, s, "outside.md")
 }
 
 func TestLinkAbsoluteOutsideOriginal(t *testing.T) {
@@ -106,12 +50,12 @@ func TestLinkAbsoluteOutsideOriginal(t *testing.T) {
 	startDir := t.TempDir()
 	extDir := t.TempDir()
 	absPath := filepath.Join(extDir, "abs.md")
-	linkWriteFile(t, absPath, "# Abs\n")
+	writeFile(t, absPath, "# Abs\n")
 
-	s := linkNewSession(startDir, "README.md", fmt.Sprintf("[abs](%s)\n", absPath), 80)
+	s := newLinkedSession(startDir, "README.md", fmt.Sprintf("[abs](%s)\n", absPath), 80)
 	s.HandleClick(0, 0)
-	linkWantVisibleContains(t, s, "Abs")
-	linkWantStatusContains(t, s, "abs.md")
+	wantVisibleContains(t, s, "Abs")
+	wantStatusContains(t, s, "abs.md")
 }
 
 func TestLinkWrappedFragmentsOpenSameFile(t *testing.T) {
@@ -132,11 +76,11 @@ func TestLinkWrappedFragmentsOpenSameFile(t *testing.T) {
 			t.Parallel()
 
 			dir := t.TempDir()
-			linkWriteFile(t, filepath.Join(dir, "target.md"), "# Target\n")
-			s := linkNewSession(dir, "README.md", "日本語 é [alpha beta](target.md)\n", 14)
+			writeFile(t, filepath.Join(dir, "target.md"), "# Target\n")
+			s := newLinkedSession(dir, "README.md", "日本語 é [alpha beta](target.md)\n", 14)
 			s.HandleClick(tt.x, tt.y)
-			linkWantVisibleContains(t, s, "Target")
-			linkWantStatusContains(t, s, "target")
+			wantVisibleContains(t, s, "Target")
+			wantStatusContains(t, s, "target")
 		})
 	}
 }
@@ -157,15 +101,15 @@ func TestLinkWrappedAfterScroll(t *testing.T) {
 			t.Parallel()
 
 			dir := t.TempDir()
-			linkWriteFile(t, filepath.Join(dir, "target.md"), "# Target\n")
+			writeFile(t, filepath.Join(dir, "target.md"), "# Target\n")
 			content := "Filler one\n\nFiller two\n\n日本語 é [alpha beta](target.md)\n\nTail one\n\nTail two\n\nTail three\n"
-			s := linkNewSession(dir, "README.md", content, 14)
+			s := newLinkedSession(dir, "README.md", content, 14)
 			for range 4 {
 				s.HandleKey("j")
 			}
 			s.HandleClick(tt.x, tt.y)
-			linkWantVisibleContains(t, s, "Target")
-			linkWantStatusContains(t, s, "target")
+			wantVisibleContains(t, s, "Target")
+			wantStatusContains(t, s, "target")
 		})
 	}
 }
@@ -190,18 +134,18 @@ func TestLinkWrappedAfterResizeAndCentering(t *testing.T) {
 			t.Parallel()
 
 			dir := t.TempDir()
-			linkWriteFile(t, filepath.Join(dir, "target.md"), "# Target\n")
-			s := linkNewSession(dir, "README.md", "日本語 é [alpha beta](target.md)\n", 14)
+			writeFile(t, filepath.Join(dir, "target.md"), "# Target\n")
+			s := newLinkedSession(dir, "README.md", "日本語 é [alpha beta](target.md)\n", 14)
 			s.Resize(120, 6)
 			before := s.VisibleLines()
 			beforeStatus := s.StatusLine()
 			s.HandleClick(tt.x, tt.y)
 			if tt.want == "target.md" {
-				linkWantVisibleContains(t, s, "Target")
-				linkWantStatusContains(t, s, "target.md")
+				wantVisibleContains(t, s, "Target")
+				wantStatusContains(t, s, "target.md")
 			} else {
-				linkWantUnchanged(t, s, before)
-				linkWantStatusUnchanged(t, s, beforeStatus)
+				wantUnchanged(t, s, before)
+				wantStatusUnchanged(t, s, beforeStatus)
 			}
 		})
 	}
@@ -229,17 +173,17 @@ func TestLinkNeighborsAndPadding(t *testing.T) {
 			t.Parallel()
 
 			dir := t.TempDir()
-			linkWriteFile(t, filepath.Join(dir, "a.md"), "# Aye\n")
-			linkWriteFile(t, filepath.Join(dir, "b.md"), "# Bee\n")
-			s := linkNewSession(dir, "README.md", "[first](a.md) [second](b.md).\n", 40)
+			writeFile(t, filepath.Join(dir, "a.md"), "# Aye\n")
+			writeFile(t, filepath.Join(dir, "b.md"), "# Bee\n")
+			s := newLinkedSession(dir, "README.md", "[first](a.md) [second](b.md).\n", 40)
 			before := s.VisibleLines()
 			beforeStatus := s.StatusLine()
 			s.HandleClick(tt.x, tt.y)
 			if tt.want != "" {
-				linkWantStatusContains(t, s, tt.want)
+				wantStatusContains(t, s, tt.want)
 			} else {
-				linkWantUnchanged(t, s, before)
-				linkWantStatusUnchanged(t, s, beforeStatus)
+				wantUnchanged(t, s, before)
+				wantStatusUnchanged(t, s, beforeStatus)
 			}
 		})
 	}
@@ -249,13 +193,13 @@ func TestLinkHelpOpenClickDoesNothing(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	linkWriteFile(t, filepath.Join(dir, "a.md"), "# Aye\n")
-	s := linkNewSession(dir, "README.md", "[first](a.md)\n", 40)
+	writeFile(t, filepath.Join(dir, "a.md"), "# Aye\n")
+	s := newLinkedSession(dir, "README.md", "[first](a.md)\n", 40)
 	s.HandleKey("?")
 	before := s.VisibleLines()
 	s.HandleClick(0, 0)
-	linkWantUnchanged(t, s, before)
-	linkWantStatusContains(t, s, "Help")
+	wantUnchanged(t, s, before)
+	wantStatusContains(t, s, "Help")
 }
 
 func TestLinkQuotePrefixNotClickable(t *testing.T) {
@@ -276,17 +220,17 @@ func TestLinkQuotePrefixNotClickable(t *testing.T) {
 			t.Parallel()
 
 			dir := t.TempDir()
-			linkWriteFile(t, filepath.Join(dir, "target.md"), "# Target\n")
-			s := linkNewSession(dir, "README.md", "> [quoted](target.md)\n", 40)
+			writeFile(t, filepath.Join(dir, "target.md"), "# Target\n")
+			s := newLinkedSession(dir, "README.md", "> [quoted](target.md)\n", 40)
 			before := s.VisibleLines()
 			beforeStatus := s.StatusLine()
 			s.HandleClick(tt.x, 0)
 			if tt.want != "" {
-				linkWantVisibleContains(t, s, "Target")
-				linkWantStatusContains(t, s, tt.want)
+				wantVisibleContains(t, s, "Target")
+				wantStatusContains(t, s, tt.want)
 			} else {
-				linkWantUnchanged(t, s, before)
-				linkWantStatusUnchanged(t, s, beforeStatus)
+				wantUnchanged(t, s, before)
+				wantStatusUnchanged(t, s, beforeStatus)
 			}
 		})
 	}
@@ -298,12 +242,12 @@ func TestLinkExact20MiBOpens(t *testing.T) {
 	dir := t.TempDir()
 	const exactSize = 20 << 20
 	head := "# Exact\n"
-	linkWriteFile(t, filepath.Join(dir, "exact.md"), head+strings.Repeat(" ", exactSize-len(head)))
+	writeFile(t, filepath.Join(dir, "exact.md"), head+strings.Repeat(" ", exactSize-len(head)))
 
-	s := linkNewSession(dir, "README.md", "[exact](exact.md)\n", 40)
+	s := newLinkedSession(dir, "README.md", "[exact](exact.md)\n", 40)
 	s.HandleClick(0, 0)
-	linkWantVisibleContains(t, s, "Exact")
-	linkWantStatusContains(t, s, "exact.md")
+	wantVisibleContains(t, s, "Exact")
+	wantStatusContains(t, s, "exact.md")
 }
 
 func TestLinkUnknownLengthFIFOStopsAtLimit(t *testing.T) {
@@ -348,7 +292,7 @@ func TestLinkUnknownLengthFIFOStopsAtLimit(t *testing.T) {
 	})
 
 	content := "Filler one\n\n[stream](stream.md)\n\nTail one\n\nTail two\n\nTail three\n\nTail four\n"
-	s := linkNewSession(dir, "README.md", content, 200)
+	s := newLinkedSession(dir, "README.md", content, 200)
 	s.HandleKey("j")
 	s.HandleKey("j")
 	before := s.VisibleLines()
@@ -364,8 +308,8 @@ func TestLinkUnknownLengthFIFOStopsAtLimit(t *testing.T) {
 		t.Fatal("HandleClick on FIFO did not return promptly")
 	}
 
-	linkWantUnchanged(t, s, before)
-	linkWantStatusContains(t, s, "README.md", "20 MiB")
+	wantUnchanged(t, s, before)
+	wantStatusContains(t, s, "README.md", "20 MiB")
 
 	select {
 	case <-writerClosed:
@@ -382,14 +326,14 @@ func TestLinkMissingLeavesPreview(t *testing.T) {
 
 	dir := t.TempDir()
 	content := "Filler one\n\n[missing](nope.md)\n\nTail one\n\nTail two\n\nTail three\n\nTail four\n"
-	s := linkNewSession(dir, "README.md", content, 200)
+	s := newLinkedSession(dir, "README.md", content, 200)
 	s.HandleKey("j")
 	s.HandleKey("j")
 	before := s.VisibleLines()
 
 	s.HandleClick(50, 0)
-	linkWantUnchanged(t, s, before)
-	linkWantStatusContains(t, s, "README.md", "nope.md", "does not exist")
+	wantUnchanged(t, s, before)
+	wantStatusContains(t, s, "README.md", "nope.md", "does not exist")
 }
 
 func TestLinkUnreadableLeavesPreview(t *testing.T) {
@@ -401,17 +345,17 @@ func TestLinkUnreadableLeavesPreview(t *testing.T) {
 
 	dir := t.TempDir()
 	secretPath := filepath.Join(dir, "secret.md")
-	linkWriteFile(t, secretPath, "# Secret\n")
+	writeFile(t, secretPath, "# Secret\n")
 	if err := os.Chmod(secretPath, 0o000); err != nil {
 		t.Fatalf("Chmod(%q) error = %v", secretPath, err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(secretPath, 0o644) })
 
-	s := linkNewSession(dir, "README.md", "[secret](secret.md)\n", 200)
+	s := newLinkedSession(dir, "README.md", "[secret](secret.md)\n", 200)
 	before := s.VisibleLines()
 	s.HandleClick(50, 0)
-	linkWantUnchanged(t, s, before)
-	linkWantStatusContains(t, s, "README.md", "permission denied")
+	wantUnchanged(t, s, before)
+	wantStatusContains(t, s, "README.md", "permission denied")
 }
 
 func TestLinkOversizedRegularFileLeavesPreview(t *testing.T) {
@@ -433,11 +377,11 @@ func TestLinkOversizedRegularFileLeavesPreview(t *testing.T) {
 		t.Fatalf("Close(%q) error = %v", bigPath, err)
 	}
 
-	s := linkNewSession(dir, "README.md", "[big](big.md)\n", 200)
+	s := newLinkedSession(dir, "README.md", "[big](big.md)\n", 200)
 	before := s.VisibleLines()
 	s.HandleClick(50, 0)
-	linkWantUnchanged(t, s, before)
-	linkWantStatusContains(t, s, "README.md", "20 MiB")
+	wantUnchanged(t, s, before)
+	wantStatusContains(t, s, "README.md", "20 MiB")
 }
 
 func TestLinkUnsupportedDestinationsLeavePreview(t *testing.T) {
@@ -465,20 +409,20 @@ func TestLinkUnsupportedDestinationsLeavePreview(t *testing.T) {
 			t.Parallel()
 
 			dir := t.TempDir()
-			linkWriteFile(t, filepath.Join(dir, "note.txt"), "# Note\n")
-			linkWriteFile(t, filepath.Join(dir, "other.md"), "# Other\n")
+			writeFile(t, filepath.Join(dir, "note.txt"), "# Note\n")
+			writeFile(t, filepath.Join(dir, "other.md"), "# Other\n")
 			if err := os.Mkdir(filepath.Join(dir, "subdir"), 0o755); err != nil {
 				t.Fatalf("Mkdir(subdir) error = %v", err)
 			}
 
-			recorder := &linkOpenerRecorder{}
-			s := linkNewSession(dir, "README.md", fmt.Sprintf("[link](%s)\n", tt.dest), 200)
+			recorder := &openerRecorder{}
+			s := newLinkedSession(dir, "README.md", fmt.Sprintf("[link](%s)\n", tt.dest), 200)
 			s.SetExternalOpener(recorder.open)
 			before := s.VisibleLines()
 			s.HandleClick(50, 0)
-			linkWantOpenerCalls(t, recorder, nil)
-			linkWantUnchanged(t, s, before)
-			linkWantStatusContains(t, s, "README.md", tt.want)
+			wantOpenerCalls(t, recorder, nil)
+			wantUnchanged(t, s, before)
+			wantStatusContains(t, s, "README.md", tt.want)
 		})
 	}
 }
@@ -487,10 +431,10 @@ func TestLinkCommandLikeDestinationDoesNotExecute(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	s := linkNewSession(dir, "README.md", "[cmd]($(touch pwned).md)\n", 80)
+	s := newLinkedSession(dir, "README.md", "[cmd]($(touch pwned).md)\n", 80)
 	before := s.VisibleLines()
 	s.HandleClick(0, 0)
-	linkWantUnchanged(t, s, before)
+	wantUnchanged(t, s, before)
 	if strings.Contains(s.StatusLine(), "\x1b") {
 		t.Errorf("StatusLine() = %q, want no escape sequence", s.StatusLine())
 	}
@@ -505,29 +449,12 @@ func TestLinkControlDestinationSanitized(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	s := linkNewSession(dir, "README.md", "[ansi](bad\x1b[31m.md)\n", 80)
+	s := newLinkedSession(dir, "README.md", "[ansi](bad\x1b[31m.md)\n", 80)
 	before := s.VisibleLines()
 	s.HandleClick(0, 0)
-	linkWantUnchanged(t, s, before)
+	wantUnchanged(t, s, before)
 	if status := s.StatusLine(); strings.Contains(status, "\x1b") {
 		t.Errorf("StatusLine() = %q, want no escape sequence", status)
-	}
-}
-
-type linkOpenerRecorder struct {
-	calls []string
-	err   error
-}
-
-func (r *linkOpenerRecorder) open(target string) error {
-	r.calls = append(r.calls, target)
-	return r.err
-}
-
-func linkWantOpenerCalls(t *testing.T, recorder *linkOpenerRecorder, want []string) {
-	t.Helper()
-	if !reflect.DeepEqual(recorder.calls, want) {
-		t.Errorf("external opener calls = %q, want %q", recorder.calls, want)
 	}
 }
 
@@ -535,14 +462,14 @@ func TestExternalPreviewDoesNotInvokeOpener(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	linkWriteFile(t, filepath.Join(dir, "guide.pdf"), "%PDF-1.4\n")
+	writeFile(t, filepath.Join(dir, "guide.pdf"), "%PDF-1.4\n")
 
-	recorder := &linkOpenerRecorder{}
-	s := linkNewSession(dir, "README.md", "[web](https://example.com/a?x=1#top) [pdf](guide.pdf) https://bare.example\n", 80)
+	recorder := &openerRecorder{}
+	s := newLinkedSession(dir, "README.md", "[web](https://example.com/a?x=1#top) [pdf](guide.pdf) https://bare.example\n", 80)
 	s.SetExternalOpener(recorder.open)
 	_ = s.VisibleLines()
 	s.HandleKey("j")
-	linkWantOpenerCalls(t, recorder, nil)
+	wantOpenerCalls(t, recorder, nil)
 }
 
 func TestExternalClickHTTPAndHTTPSURLs(t *testing.T) {
@@ -602,15 +529,15 @@ func TestExternalClickHTTPAndHTTPSURLs(t *testing.T) {
 			t.Parallel()
 
 			dir := t.TempDir()
-			recorder := &linkOpenerRecorder{}
-			s := linkNewSession(dir, "README.md", tt.content, tt.width)
+			recorder := &openerRecorder{}
+			s := newLinkedSession(dir, "README.md", tt.content, tt.width)
 			s.SetExternalOpener(recorder.open)
 			before := s.VisibleLines()
 			s.HandleClick(tt.x, tt.y)
-			linkWantOpenerCalls(t, recorder, []string{tt.want})
-			linkWantUnchanged(t, s, before)
+			wantOpenerCalls(t, recorder, []string{tt.want})
+			wantUnchanged(t, s, before)
 			if tt.width >= 40 {
-				linkWantStatusContains(t, s, "README.md")
+				wantStatusContains(t, s, "README.md")
 			}
 			if status := s.StatusLine(); strings.Contains(status, "unsupported") {
 				t.Errorf("StatusLine() = %q, want no error after successful external open", status)
@@ -655,7 +582,7 @@ func TestExternalClickLocalPDF(t *testing.T) {
 
 			dir := t.TempDir()
 			for _, file := range tt.files {
-				linkWriteFile(t, filepath.Join(dir, file), "%PDF-1.4\n")
+				writeFile(t, filepath.Join(dir, file), "%PDF-1.4\n")
 			}
 			baseDir := dir
 			if tt.baseSubdir != "" {
@@ -665,15 +592,15 @@ func TestExternalClickLocalPDF(t *testing.T) {
 				}
 			}
 
-			recorder := &linkOpenerRecorder{}
-			s := linkNewSession(baseDir, "README.md", fmt.Sprintf("[manual](%s)\n", tt.dest), 80)
+			recorder := &openerRecorder{}
+			s := newLinkedSession(baseDir, "README.md", fmt.Sprintf("[manual](%s)\n", tt.dest), 80)
 			s.SetExternalOpener(recorder.open)
 			before := s.VisibleLines()
 			s.HandleClick(0, 0)
 			want := filepath.Join(append([]string{dir}, tt.wantParts...)...)
-			linkWantOpenerCalls(t, recorder, []string{want})
-			linkWantUnchanged(t, s, before)
-			linkWantStatusContains(t, s, "README.md")
+			wantOpenerCalls(t, recorder, []string{want})
+			wantUnchanged(t, s, before)
+			wantStatusContains(t, s, "README.md")
 		})
 	}
 }
@@ -681,18 +608,18 @@ func TestExternalClickLocalPDF(t *testing.T) {
 // Chdir mutates process-wide state, so this test must not run in parallel.
 func TestExternalClickLeadingDashPDF(t *testing.T) {
 	dir := t.TempDir()
-	linkWriteFile(t, filepath.Join(dir, "-weird.pdf"), "%PDF-1.4\n")
+	writeFile(t, filepath.Join(dir, "-weird.pdf"), "%PDF-1.4\n")
 	t.Chdir(dir)
 
-	recorder := &linkOpenerRecorder{}
+	recorder := &openerRecorder{}
 	s := session.New([]byte("[manual](-weird.pdf)\n"), 80, 6)
 	s.SetDocumentName("README.md")
 	s.SetExternalOpener(recorder.open)
 	before := s.VisibleLines()
 	s.HandleClick(0, 0)
-	linkWantOpenerCalls(t, recorder, []string{"./-weird.pdf"})
-	linkWantUnchanged(t, s, before)
-	linkWantStatusContains(t, s, "README.md")
+	wantOpenerCalls(t, recorder, []string{"./-weird.pdf"})
+	wantUnchanged(t, s, before)
+	wantStatusContains(t, s, "README.md")
 }
 
 func TestExternalClickMissingOrDirPDFDoesNotLaunch(t *testing.T) {
@@ -718,14 +645,14 @@ func TestExternalClickMissingOrDirPDFDoesNotLaunch(t *testing.T) {
 				}
 			}
 
-			recorder := &linkOpenerRecorder{}
-			s := linkNewSession(dir, "README.md", fmt.Sprintf("[link](%s)\n", tt.dest), 200)
+			recorder := &openerRecorder{}
+			s := newLinkedSession(dir, "README.md", fmt.Sprintf("[link](%s)\n", tt.dest), 200)
 			s.SetExternalOpener(recorder.open)
 			before := s.VisibleLines()
 			s.HandleClick(50, 0)
-			linkWantOpenerCalls(t, recorder, nil)
-			linkWantUnchanged(t, s, before)
-			linkWantStatusContains(t, s, "README.md", tt.want)
+			wantOpenerCalls(t, recorder, nil)
+			wantUnchanged(t, s, before)
+			wantStatusContains(t, s, "README.md", tt.want)
 		})
 	}
 }
@@ -735,77 +662,45 @@ func TestExternalOpenPreservesDocumentPositionAndHistory(t *testing.T) {
 
 	dir := t.TempDir()
 	guide := "# Guide\n\nFiller one\n\n[ext](https://example.com)\n\nTail one\n\nTail two\n\nTail three\n\nTail four\n"
-	linkWriteFile(t, filepath.Join(dir, "guide.md"), guide)
+	writeFile(t, filepath.Join(dir, "guide.md"), guide)
 
-	recorder := &linkOpenerRecorder{}
-	s := linkNewSession(dir, "README.md", "[guide](guide.md)\n", 80)
+	recorder := &openerRecorder{}
+	s := newLinkedSession(dir, "README.md", "[guide](guide.md)\n", 80)
 	s.SetExternalOpener(recorder.open)
 	s.HandleClick(0, 0)
-	linkWantVisibleContains(t, s, "Guide")
-	linkWantStatusContains(t, s, "guide.md")
+	wantVisibleContains(t, s, "Guide")
+	wantStatusContains(t, s, "guide.md")
 
-	for range 4 {
-		s.HandleKey("j")
-	}
-	before := s.VisibleLines()
-	linkWantVisibleContains(t, s, "ext")
-
-	s.HandleClick(0, 0)
-	linkWantOpenerCalls(t, recorder, []string{"https://example.com"})
-	linkWantUnchanged(t, s, before)
-	linkWantStatusContains(t, s, "guide.md")
-	if status := s.StatusLine(); strings.Contains(status, "viewer") || strings.Contains(status, "unsupported") {
-		t.Errorf("StatusLine() = %q, want no error after successful external open", status)
-	}
-
-	recorder.err = errors.New("viewer exited 3")
-	s.HandleClick(0, 0)
-	linkWantUnchanged(t, s, before)
-	linkWantStatusContains(t, s, "guide.md", "viewer exited 3")
-
-	s.SetExternalOpener(nil)
-	s.HandleClick(0, 0)
-	linkWantOpenerCalls(t, recorder, []string{"https://example.com", "https://example.com"})
-	linkWantUnchanged(t, s, before)
-	linkWantStatusContains(t, s, "guide.md", "external viewer unavailable")
-
-	recorder.err = nil
-	s.SetExternalOpener(recorder.open)
-	s.HandleClick(0, 0)
-	linkWantUnchanged(t, s, before)
-	if status := s.StatusLine(); strings.Contains(status, "unavailable") || strings.Contains(status, "viewer exited") {
-		t.Errorf("StatusLine() = %q, want stale error cleared after successful external open", status)
-	}
-
-	s.HandleKey("h")
-	linkWantVisibleContains(t, s, "guide")
-	linkWantStatusContains(t, s, "README.md")
-
-	s.HandleKey("l")
-	linkWantUnchanged(t, s, before)
-	linkWantStatusContains(t, s, "guide.md")
+	pressKeys(t, s, "j", "j", "j", "j")
+	wantVisibleContains(t, s, "ext")
+	assertExternalOpenPreservesState(t, s, recorder, externalOpenCheck{
+		target:   "https://example.com",
+		errMsg:   "viewer exited 3",
+		wantErr:  "viewer exited 3",
+		staleErr: "viewer exited",
+	})
 }
 
 func TestExternalShellMetacharactersAndControlsSafe(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	recorder := &linkOpenerRecorder{}
-	s := linkNewSession(dir, "README.md", "[cmd](<https://example.com/$(touch pwned);id>)\n", 80)
+	recorder := &openerRecorder{}
+	s := newLinkedSession(dir, "README.md", "[cmd](<https://example.com/$(touch pwned);id>)\n", 80)
 	s.SetExternalOpener(recorder.open)
 	s.HandleClick(0, 0)
-	linkWantOpenerCalls(t, recorder, []string{"https://example.com/$(touch pwned);id"})
+	wantOpenerCalls(t, recorder, []string{"https://example.com/$(touch pwned);id"})
 	for _, marker := range []string{filepath.Join(dir, "pwned"), "pwned"} {
 		if _, err := os.Stat(marker); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("marker %q stat error = %v, want not exists (shell must not run)", marker, err)
 		}
 	}
 
-	ansiRecorder := &linkOpenerRecorder{err: errors.New("boom \x1b[31mred\x1b[0m\r\nnext")}
-	ansi := linkNewSession(dir, "README.md", "[ansi](https://example.com/a)\n", 80)
+	ansiRecorder := &openerRecorder{err: errors.New("boom \x1b[31mred\x1b[0m\r\nnext")}
+	ansi := newLinkedSession(dir, "README.md", "[ansi](https://example.com/a)\n", 80)
 	ansi.SetExternalOpener(ansiRecorder.open)
 	ansi.HandleClick(0, 0)
-	linkWantStatusContains(t, ansi, "boom red next")
+	wantStatusContains(t, ansi, "boom red next")
 	if status := ansi.StatusLine(); strings.ContainsAny(status, "\x1b\r\n") {
 		t.Errorf("StatusLine() = %q, want no escape, CR, or newline", status)
 	}

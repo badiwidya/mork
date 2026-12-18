@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"slices"
 	"strings"
 	"testing"
 
@@ -29,7 +30,7 @@ func TestSessionReload(t *testing.T) {
 		s.Reload([]byte("Alpha\n\nBeta\n"))
 
 		want := []string{"Alpha", "", "Beta"}
-		if got := s.VisibleLines(); !equalLines(got, want) {
+		if got := s.VisibleLines(); !slices.Equal(got, want) {
 			t.Errorf("VisibleLines() = %q, want %q", got, want)
 		}
 		status := s.StatusLine()
@@ -164,16 +165,4 @@ func TestSessionReload(t *testing.T) {
 			t.Errorf("VisibleLines() = %q, want containing code line", joined)
 		}
 	})
-}
-
-func equalLines(got, want []string) bool {
-	if len(got) != len(want) {
-		return false
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			return false
-		}
-	}
-	return true
 }

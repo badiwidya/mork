@@ -5,15 +5,7 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
-
-	"github.com/badiwidya/mdr/internal/session"
 )
-
-func visibleLines(t *testing.T, content string, width int) []string {
-	t.Helper()
-
-	return session.New([]byte(content), width, 20).VisibleLines()
-}
 
 func joinedLines(t *testing.T, content string, width int) string {
 	t.Helper()

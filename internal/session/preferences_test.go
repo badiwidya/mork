@@ -13,7 +13,7 @@ import (
 )
 
 func prefVisualWidth(line string) int {
-	return uniseg.StringWidth(listStripANSI(line))
+	return uniseg.StringWidth(stripANSI(line))
 }
 
 func TestPreferencesThemesRenderDistinctSurfaces(t *testing.T) {
@@ -55,8 +55,8 @@ func TestPreferencesThemesRenderDistinctSurfaces(t *testing.T) {
 			}
 			joined := strings.Join(lines, "\n")
 			for _, want := range []string{"Title", "Hello", "code", "guide", "Open task", "Done task", "Quoted text"} {
-				if !strings.Contains(listStripANSI(joined), want) {
-					t.Errorf("VisibleLines() stripped = %q, want containing %q", listStripANSI(joined), want)
+				if !strings.Contains(stripANSI(joined), want) {
+					t.Errorf("VisibleLines() stripped = %q, want containing %q", stripANSI(joined), want)
 				}
 			}
 			if strings.Contains(s.StatusLine(), "\x1b") {
@@ -96,16 +96,11 @@ func TestPreferencesSurfacePaddingAccountsForTabs(t *testing.T) {
 	s := session.New([]byte("```\n\tcode here\n```\n"), 40, 10)
 	s.SetTheme(config.ThemeLight)
 	for _, line := range s.VisibleLines() {
-		col := 0
-		for _, r := range listStripANSI(line) {
-			if r == '\t' {
-				col += 8 - col%8
-			} else {
-				col += uniseg.StringWidth(string(r))
-			}
+		if strings.ContainsRune(line, '\t') {
+			t.Errorf("line %q contains raw tab", line)
 		}
-		if col != 40 {
-			t.Errorf("line %q terminal-expanded width = %d, want 40", line, col)
+		if w := prefVisualWidth(line); w != 40 {
+			t.Errorf("line %q visual width = %d, want 40", line, w)
 		}
 	}
 }
@@ -221,29 +216,26 @@ func TestPreferencesClickAccuracyWithMaxWidth(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name        string
-		maxWidth    int
-		setMaxWidth bool
-		x           int
+		name     string
+		maxWidth int
+		x        int
 	}{
-		{name: "centered link at margin", maxWidth: 60, setMaxWidth: true, x: 40},
-		{name: "full width link at zero", maxWidth: 0, setMaxWidth: true, x: 0},
+		{name: "centered link at margin", maxWidth: 60, x: 40},
+		{name: "full width link at zero", maxWidth: 0, x: 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
 			dir := t.TempDir()
-			linkWriteFile(t, filepath.Join(dir, "a.md"), "# Target\n")
+			writeFile(t, filepath.Join(dir, "a.md"), "# Target\n")
 			s := session.New([]byte("[guide](a.md) text\n"), 140, 6)
 			s.SetBaseDir(dir)
 			s.SetDocumentName("README.md")
-			if tt.setMaxWidth {
-				s.SetMaxWidth(tt.maxWidth)
-			}
+			s.SetMaxWidth(tt.maxWidth)
 			s.HandleClick(tt.x, 0)
-			linkWantVisibleContains(t, s, "Target")
-			linkWantStatusContains(t, s, "a.md")
+			wantVisibleContains(t, s, "Target")
+			wantStatusContains(t, s, "a.md")
 		})
 	}
 }

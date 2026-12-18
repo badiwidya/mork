@@ -2,7 +2,7 @@ package session_test
 
 import (
 	"fmt"
-	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -34,35 +34,9 @@ func navDisplayedLines(n int) []string {
 
 func navWantVisible(t *testing.T, s *session.Session, want []string) {
 	t.Helper()
-	if got := s.VisibleLines(); !reflect.DeepEqual(got, want) {
+	if got := s.VisibleLines(); !slices.Equal(got, want) {
 		t.Errorf("VisibleLines() = %q, want %q", got, want)
 	}
-}
-
-func navPress(t *testing.T, s *session.Session, keys ...string) bool {
-	t.Helper()
-	quit := false
-	for _, key := range keys {
-		quit = s.HandleKey(key)
-	}
-	return quit
-}
-
-func navWantStatus(t *testing.T, s *session.Session, width int, contains ...string) string {
-	t.Helper()
-	status := s.StatusLine()
-	if got := utf8.RuneCountInString(status); got != width {
-		t.Errorf("StatusLine() rune width = %d, want %d: %q", got, width, status)
-	}
-	if strings.ContainsAny(status, "\n\x1b") {
-		t.Errorf("StatusLine() = %q, want no newline or escape", status)
-	}
-	for _, want := range contains {
-		if !strings.Contains(status, want) {
-			t.Errorf("StatusLine() = %q, want containing %q", status, want)
-		}
-	}
-	return status
 }
 
 func TestSessionLineScrollJK(t *testing.T) {
@@ -71,17 +45,11 @@ func TestSessionLineScrollJK(t *testing.T) {
 	s := session.New(navDocContent(8), 40, 6)
 	navWantVisible(t, s, navDisplayedLines(8)[:5])
 
-	if navPress(t, s, "j") {
-		t.Fatal("HandleKey(j) quit = true, want false")
-	}
-	if navPress(t, s, "j") {
-		t.Fatal("HandleKey(j) quit = true, want false")
-	}
+	pressKeys(t, s, "j")
+	pressKeys(t, s, "j")
 	navWantVisible(t, s, navDisplayedLines(8)[2:7])
 
-	if navPress(t, s, "k") {
-		t.Fatal("HandleKey(k) quit = true, want false")
-	}
+	pressKeys(t, s, "k")
 	navWantVisible(t, s, navDisplayedLines(8)[1:6])
 }
 
@@ -91,14 +59,10 @@ func TestSessionHalfPageCtrlDU(t *testing.T) {
 	s := session.New(navDocContent(11), 40, 7)
 	navWantVisible(t, s, navDisplayedLines(11)[:6])
 
-	if navPress(t, s, "ctrl+d") {
-		t.Fatal("HandleKey(ctrl+d) quit = true, want false")
-	}
+	pressKeys(t, s, "ctrl+d")
 	navWantVisible(t, s, navDisplayedLines(11)[3:9])
 
-	if navPress(t, s, "ctrl+u") {
-		t.Fatal("HandleKey(ctrl+u) quit = true, want false")
-	}
+	pressKeys(t, s, "ctrl+u")
 	navWantVisible(t, s, navDisplayedLines(11)[:6])
 }
 
@@ -106,19 +70,13 @@ func TestSessionHalfPageOddAndHeightTwo(t *testing.T) {
 	t.Parallel()
 
 	s := session.New(navDocContent(6), 40, 6)
-	if navPress(t, s, "ctrl+d") {
-		t.Fatal("HandleKey(ctrl+d) quit = true, want false")
-	}
+	pressKeys(t, s, "ctrl+d")
 	navWantVisible(t, s, navDisplayedLines(6)[2:7])
 
 	short := session.New(navDocContent(6), 40, 2)
-	if navPress(t, short, "ctrl+d") {
-		t.Fatal("HandleKey(ctrl+d) at height 2 quit = true, want false")
-	}
+	pressKeys(t, short, "ctrl+d")
 	navWantVisible(t, short, []string{navDisplayedLines(6)[1]})
-	if navPress(t, short, "ctrl+d") {
-		t.Fatal("second HandleKey(ctrl+d) at height 2 quit = true, want false")
-	}
+	pressKeys(t, short, "ctrl+d")
 	navWantVisible(t, short, []string{navDisplayedLines(6)[2]})
 }
 
@@ -136,9 +94,7 @@ func TestSessionFullPageFBAndCtrl(t *testing.T) {
 		{key: "ctrl+b", offset: 0},
 	}
 	for _, step := range steps {
-		if navPress(t, s, step.key) {
-			t.Fatalf("HandleKey(%s) quit = true, want false", step.key)
-		}
+		pressKeys(t, s, step.key)
 		navWantVisible(t, s, navDisplayedLines(13)[step.offset:step.offset+5])
 	}
 }
@@ -149,23 +105,17 @@ func TestSessionJumpTopAndBottom(t *testing.T) {
 	s := session.New(navDocContent(11), 40, 6)
 	s.SetDocumentName("README.md")
 
-	if navPress(t, s, "G") {
-		t.Fatal("HandleKey(G) quit = true, want false")
-	}
+	pressKeys(t, s, "G")
 	navWantVisible(t, s, navDisplayedLines(11)[16:21])
-	navWantStatus(t, s, 40, "Bot")
+	wantStatusWidth(t, s, 40, "Bot")
 
-	if navPress(t, s, "g") {
-		t.Fatal("first HandleKey(g) quit = true, want false")
-	}
+	pressKeys(t, s, "g")
 	navWantVisible(t, s, navDisplayedLines(11)[16:21])
-	navWantStatus(t, s, 40, "Bot", "· g")
+	wantStatusWidth(t, s, 40, "Bot", "· g")
 
-	if navPress(t, s, "g") {
-		t.Fatal("second HandleKey(g) quit = true, want false")
-	}
+	pressKeys(t, s, "g")
 	navWantVisible(t, s, navDisplayedLines(11)[:5])
-	status := navWantStatus(t, s, 40, "Top")
+	status := wantStatusWidth(t, s, 40, "Top")
 	if strings.Contains(status, "· g") {
 		t.Errorf("StatusLine() = %q, want pending-g feedback cleared", status)
 	}
@@ -191,9 +141,9 @@ func TestSessionPendingGCancellation(t *testing.T) {
 
 			s := session.New(navDocContent(11), 40, 6)
 			s.SetDocumentName("README.md")
-			navPress(t, s, "j", "j", "j", "j", "j")
-			navPress(t, s, "g")
-			navWantStatus(t, s, 40, "· g")
+			pressKeys(t, s, "j", "j", "j", "j", "j")
+			pressKeys(t, s, "g")
+			wantStatusWidth(t, s, 40, "· g")
 
 			if got := s.HandleKey(tt.second); got != tt.wantQuit {
 				t.Fatalf("HandleKey(%s) after g quit = %v, want %v", tt.second, got, tt.wantQuit)
@@ -218,7 +168,7 @@ func TestSessionBoundsSingleScreenAndEmpty(t *testing.T) {
 		}
 		navWantVisible(t, small, navDisplayedLines(2))
 	}
-	navWantStatus(t, small, 40, "All")
+	wantStatusWidth(t, small, 40, "All")
 
 	empty := session.New([]byte(""), 40, 10)
 	for _, key := range keys {
@@ -229,18 +179,18 @@ func TestSessionBoundsSingleScreenAndEmpty(t *testing.T) {
 			t.Errorf("empty VisibleLines() after %s = %q, want nil", key, got)
 		}
 	}
-	navWantStatus(t, empty, 40, "All")
+	wantStatusWidth(t, empty, 40, "All")
 }
 
 func TestSessionBoundsClampedAtEndsAndResize(t *testing.T) {
 	t.Parallel()
 
 	s := session.New(navDocContent(6), 40, 6)
-	navPress(t, s, "k")
+	pressKeys(t, s, "k")
 	navWantVisible(t, s, navDisplayedLines(6)[:5])
 
 	for range 10 {
-		navPress(t, s, "f")
+		pressKeys(t, s, "f")
 	}
 	navWantVisible(t, s, navDisplayedLines(6)[6:11])
 
@@ -253,17 +203,17 @@ func TestSessionStatusLineContentAndProgress(t *testing.T) {
 
 	s := session.New(navDocContent(11), 40, 6)
 	s.SetDocumentName("README.md")
-	navWantStatus(t, s, 40, "README.md", "Top")
+	wantStatusWidth(t, s, 40, "README.md", "Top")
 
-	navPress(t, s, "f")
-	navWantStatus(t, s, 40, "README.md", "31%")
+	pressKeys(t, s, "f")
+	wantStatusWidth(t, s, 40, "README.md", "31%")
 
-	navPress(t, s, "G")
-	navWantStatus(t, s, 40, "README.md", "Bot")
+	pressKeys(t, s, "G")
+	wantStatusWidth(t, s, 40, "README.md", "Bot")
 
 	small := session.New(navDocContent(2), 40, 6)
 	small.SetDocumentName("README.md")
-	navWantStatus(t, small, 40, "README.md", "All")
+	wantStatusWidth(t, small, 40, "README.md", "All")
 }
 
 func TestSessionStatusLineNarrowAndSanitized(t *testing.T) {
@@ -273,7 +223,7 @@ func TestSessionStatusLineNarrowAndSanitized(t *testing.T) {
 
 	narrow := session.New(navDocContent(2), 20, 5)
 	narrow.SetDocumentName(badName)
-	navWantStatus(t, narrow, 20, "bad very-long…", "All")
+	wantStatusWidth(t, narrow, 20, "bad very-long…", "All")
 
 	tiny := session.New([]byte("ab"), 3, 5)
 	tiny.SetDocumentName(badName)
@@ -289,7 +239,7 @@ func TestSessionStatusLineNarrowAndSanitized(t *testing.T) {
 	if got := oneRow.VisibleLines(); got != nil {
 		t.Errorf("height 1 VisibleLines() = %q, want nil", got)
 	}
-	navWantStatus(t, oneRow, 40, "bad very-long-document-name.md", "All")
+	wantStatusWidth(t, oneRow, 40, "bad very-long-document-name.md", "All")
 }
 
 func TestSessionHelpOverlayAndDismiss(t *testing.T) {
@@ -301,9 +251,9 @@ func TestSessionHelpOverlayAndDismiss(t *testing.T) {
 
 			s := session.New(navDocContent(11), 60, 11)
 			s.SetDocumentName("README.md")
-			navPress(t, s, "j", "j", "j", "j", "j", "j")
+			pressKeys(t, s, "j", "j", "j", "j", "j", "j")
 			before := s.VisibleLines()
-			if !reflect.DeepEqual(before, navDisplayedLines(11)[6:16]) {
+			if !slices.Equal(before, navDisplayedLines(11)[6:16]) {
 				t.Fatalf("setup VisibleLines() = %q, want offset 6 viewport", before)
 			}
 
@@ -320,13 +270,13 @@ func TestSessionHelpOverlayAndDismiss(t *testing.T) {
 					t.Errorf("help = %q, want containing %q", joined, want)
 				}
 			}
-			navWantStatus(t, s, 60, "Help — q/Esc to close")
+			wantStatusWidth(t, s, 60, "Help — q/Esc to close")
 
 			for _, key := range []string{"j", "G"} {
 				if s.HandleKey(key) {
 					t.Fatalf("HandleKey(%s) while help open quit = true, want false", key)
 				}
-				if got := s.VisibleLines(); !reflect.DeepEqual(got, help) {
+				if got := s.VisibleLines(); !slices.Equal(got, help) {
 					t.Errorf("help VisibleLines() after %s = %q, want unchanged %q", key, got, help)
 				}
 			}
@@ -334,7 +284,7 @@ func TestSessionHelpOverlayAndDismiss(t *testing.T) {
 			if s.HandleKey(dismiss) {
 				t.Fatalf("HandleKey(%s) dismissing help quit = true, want false", dismiss)
 			}
-			if got := s.VisibleLines(); !reflect.DeepEqual(got, before) {
+			if got := s.VisibleLines(); !slices.Equal(got, before) {
 				t.Errorf("VisibleLines() after dismiss = %q, want original %q", got, before)
 			}
 			if status := s.StatusLine(); strings.Contains(status, "Help —") {
@@ -348,7 +298,7 @@ func TestSessionHelpNarrowAndShort(t *testing.T) {
 	t.Parallel()
 
 	s := session.New(navDocContent(11), 20, 4)
-	navPress(t, s, "?")
+	pressKeys(t, s, "?")
 	help := s.VisibleLines()
 	if len(help) != 3 {
 		t.Fatalf("help lines = %d, want 3: %q", len(help), help)

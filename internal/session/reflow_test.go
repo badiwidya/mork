@@ -2,7 +2,7 @@ package session_test
 
 import (
 	"fmt"
-	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -10,35 +10,6 @@ import (
 
 	"github.com/badiwidya/mdr/internal/session"
 )
-
-func reflowTopLine(t *testing.T, s *session.Session) string {
-	t.Helper()
-	lines := s.VisibleLines()
-	if len(lines) == 0 {
-		t.Fatalf("VisibleLines() = %q, want a top line", lines)
-	}
-	return lines[0]
-}
-
-func reflowScrollUntilTopContains(t *testing.T, s *session.Session, token string) {
-	t.Helper()
-	for range 100 {
-		if top := reflowTopLine(t, s); strings.Contains(top, token) {
-			return
-		}
-		if s.HandleKey("j") {
-			t.Fatal("HandleKey(j) quit = true, want false")
-		}
-	}
-	t.Fatalf("top line never contained %q; last top = %q", token, reflowTopLine(t, s))
-}
-
-func reflowWantTopContains(t *testing.T, s *session.Session, token string) {
-	t.Helper()
-	if top := reflowTopLine(t, s); !strings.Contains(top, token) {
-		t.Errorf("top line = %q, want containing %q", top, token)
-	}
-}
 
 func TestReflow(t *testing.T) {
 	t.Parallel()
@@ -106,7 +77,7 @@ func TestReflow(t *testing.T) {
 
 		s := session.New([]byte("aaaae\u0301bbbb"), 5, 10)
 		want := []string{"aaaae\u0301", "bbbb"}
-		if got := s.VisibleLines(); !reflect.DeepEqual(got, want) {
+		if got := s.VisibleLines(); !slices.Equal(got, want) {
 			t.Errorf("VisibleLines() = %q, want %q", got, want)
 		}
 	})
@@ -118,7 +89,7 @@ func TestReflow(t *testing.T) {
 		// The 2-cell emoji cluster stays intact; the following 1-cell
 		// "c" greedily fills the third cell, so "d" wraps alone.
 		want := []string{"ab", "👨‍👩‍👧‍👦c", "d"}
-		if got := s.VisibleLines(); !reflect.DeepEqual(got, want) {
+		if got := s.VisibleLines(); !slices.Equal(got, want) {
 			t.Errorf("VisibleLines() = %q, want %q", got, want)
 		}
 	})
@@ -128,7 +99,7 @@ func TestReflow(t *testing.T) {
 
 		s := session.New([]byte("日本語テスト"), 6, 10)
 		want := []string{"日本語", "テスト"}
-		if got := s.VisibleLines(); !reflect.DeepEqual(got, want) {
+		if got := s.VisibleLines(); !slices.Equal(got, want) {
 			t.Errorf("VisibleLines() = %q, want %q", got, want)
 		}
 	})
@@ -138,7 +109,7 @@ func TestReflow(t *testing.T) {
 
 		s := session.New([]byte("漢a"), 1, 10)
 		want := []string{"漢", "a"}
-		if got := s.VisibleLines(); !reflect.DeepEqual(got, want) {
+		if got := s.VisibleLines(); !slices.Equal(got, want) {
 			t.Errorf("VisibleLines() = %q, want %q", got, want)
 		}
 	})
@@ -150,14 +121,14 @@ func TestReflow(t *testing.T) {
 			"Alpha café 👨‍👩‍👧‍👦 日本語テスト beta gamma delta epsilon zeta\n\n" +
 			strings.Repeat("filler text to push the passage away from the end ", 4)
 		s := session.New([]byte(doc), 30, 5)
-		reflowScrollUntilTopContains(t, s, "beta")
+		scrollUntilTopContains(t, s, "beta")
 
 		s.Resize(14, 5)
-		reflowWantTopContains(t, s, "beta")
+		wantTopContains(t, s, "beta")
 		s.Resize(40, 5)
-		reflowWantTopContains(t, s, "beta")
+		wantTopContains(t, s, "beta")
 		s.Resize(30, 5)
-		reflowWantTopContains(t, s, "beta")
+		wantTopContains(t, s, "beta")
 	})
 
 	t.Run("zero width round-trip preserves position", func(t *testing.T) {
@@ -167,14 +138,14 @@ func TestReflow(t *testing.T) {
 			strings.Repeat("Second paragraph marker sits here with more words. ", 3) + "\n\n" +
 			strings.Repeat("Third paragraph trailing filler words follow after. ", 4)
 		s := session.New([]byte(doc), 40, 5)
-		reflowScrollUntilTopContains(t, s, "Second")
+		scrollUntilTopContains(t, s, "Second")
 
 		s.Resize(0, 0)
 		if got := s.VisibleLines(); got != nil {
 			t.Errorf("VisibleLines() at (0,0) = %q, want nil", got)
 		}
 		s.Resize(20, 5)
-		reflowWantTopContains(t, s, "Second")
+		wantTopContains(t, s, "Second")
 	})
 
 	t.Run("explicit scroll resets anchor", func(t *testing.T) {
@@ -184,14 +155,14 @@ func TestReflow(t *testing.T) {
 			strings.Repeat("Second paragraph marker sits here with more words. ", 3) + "\n\n" +
 			strings.Repeat("Third paragraph unique marker trailing words follow. ", 4)
 		s := session.New([]byte(doc), 40, 5)
-		reflowScrollUntilTopContains(t, s, "Second")
+		scrollUntilTopContains(t, s, "Second")
 
 		s.Resize(20, 5)
-		reflowWantTopContains(t, s, "Second")
+		wantTopContains(t, s, "Second")
 
-		reflowScrollUntilTopContains(t, s, "Third")
+		scrollUntilTopContains(t, s, "Third")
 		s.Resize(40, 5)
-		reflowWantTopContains(t, s, "Third")
+		wantTopContains(t, s, "Third")
 	})
 
 	t.Run("resize near EOF stays in bounds", func(t *testing.T) {
