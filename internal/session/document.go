@@ -158,8 +158,10 @@ func (e *blockExtractor) extractBlock(child ast.Node, quoteDepth int) {
 		e.extractTable(n, quoteDepth)
 	case *ast.FencedCodeBlock:
 		e.appendRawBlock(quoteDepth, e.fencedCodeLines(n))
-	case *ast.CodeBlock, *ast.HTMLBlock:
+	case *ast.CodeBlock:
 		e.appendRawBlock(quoteDepth, e.segmentLines(child.Lines()))
+	case *ast.HTMLBlock:
+		e.extractHTMLBlock(n, quoteDepth)
 	case *ast.LinkReferenceDefinition:
 		// Hidden destination definitions are not prose.
 	default:
@@ -394,6 +396,7 @@ func extractInlines(parent ast.Node, src []byte) []inlineSpan {
 type inlineExtractor struct {
 	src   []byte
 	spans []inlineSpan
+	html  htmlState
 }
 
 func (e *inlineExtractor) appendInlines(parent ast.Node, st inlineStyle, dest string) {
@@ -403,6 +406,15 @@ func (e *inlineExtractor) appendInlines(parent ast.Node, st inlineStyle, dest st
 }
 
 func (e *inlineExtractor) appendInline(child ast.Node, st inlineStyle, dest string) {
+	if n, ok := child.(*ast.RawHTML); ok {
+		e.appendRawHTML(n, st, dest)
+		return
+	}
+	if e.html.skipping() {
+		return
+	}
+	st = e.html.activeStyle(st)
+	dest = e.html.activeDest(dest)
 	switch n := child.(type) {
 	case *ast.Text:
 		e.appendText(n, st, dest)
@@ -421,8 +433,6 @@ func (e *inlineExtractor) appendInline(child ast.Node, st inlineStyle, dest stri
 		e.appendImage(n, st, dest)
 	case *ast.AutoLink:
 		e.appendAutoLink(n, st)
-	case *ast.RawHTML:
-		e.appendRawHTML(n)
 	case *extast.TaskCheckBox:
 		// Rendered once as part of the list item marker, not inline prose.
 	default:
@@ -488,17 +498,13 @@ func (e *inlineExtractor) appendAutoLink(n *ast.AutoLink, st inlineStyle) {
 	e.spans = append(e.spans, inlineSpan{text: label, style: st | styleLink, dest: linkDest})
 }
 
-func (e *inlineExtractor) appendRawHTML(n *ast.RawHTML) {
-	if n.Segments == nil {
-		return
-	}
-	txt := sanitize.Text(string(n.Segments.Value(e.src)))
-	e.appendSpan(txt, stylePlain, "")
-}
-
 func (e *inlineExtractor) appendImage(n *ast.Image, st inlineStyle, outerDest string) {
 	imgSrc := sanitize.Diagnostic(string(n.Destination))
-	label := imagePlaceholderLabel(e.imageAltText(n), imgSrc)
+	e.spans = append(e.spans, makeImageSpan(imgSrc, e.imageAltText(n), st, outerDest))
+}
+
+func makeImageSpan(imgSrc, alt string, st inlineStyle, outerDest string) inlineSpan {
+	label := imagePlaceholderLabel(alt, imgSrc)
 	clickDest := imgSrc
 	if outerDest != "" {
 		clickDest = outerDest
@@ -507,13 +513,13 @@ func (e *inlineExtractor) appendImage(n *ast.Image, st inlineStyle, outerDest st
 	if clickDest != "" {
 		spanStyle |= styleLink
 	}
-	e.spans = append(e.spans, inlineSpan{
+	return inlineSpan{
 		text:       formatImagePlaceholder(label, false),
 		dest:       clickDest,
 		imageSrc:   imgSrc,
 		imageLabel: label,
 		style:      spanStyle,
-	})
+	}
 }
 
 func (e *inlineExtractor) imageAltText(parent ast.Node) string {
