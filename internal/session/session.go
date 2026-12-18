@@ -21,21 +21,22 @@ type visit struct {
 }
 
 type Session struct {
-	doc          document
-	layout       layout
-	anchor       lineAnchor
-	docName      string
-	baseDir      string
-	feedback     string
-	openExternal func(target string) error
-	visits       []visit
-	width        int
-	height       int
-	offset       int
-	visitIndex   int
-	pendingG     bool
-	helpOpen     bool
-	hasAnchor    bool
+	doc           document
+	layout        layout
+	anchor        lineAnchor
+	docName       string
+	baseDir       string
+	feedback      string
+	reloadWarning string
+	openExternal  func(target string) error
+	visits        []visit
+	width         int
+	height        int
+	offset        int
+	visitIndex    int
+	pendingG      bool
+	helpOpen      bool
+	hasAnchor     bool
 }
 
 func New(content []byte, width, height int) *Session {
@@ -193,12 +194,23 @@ func (s *Session) moveTo(target int) {
 }
 
 func (s *Session) Reload(content []byte) {
+	s.reloadWarning = ""
 	s.setDocument(content)
 	s.hasAnchor = false
 	s.clampOffset()
 	if len(s.visits) > 0 {
 		s.visits[s.visitIndex] = s.snapshotVisit()
 	}
+}
+
+func (s *Session) ReloadFailed(err error) {
+	if err == nil {
+		return
+	}
+	if !s.helpOpen && !s.pendingG {
+		s.feedback = ""
+	}
+	s.reloadWarning = "reload failed: " + sanitize.Diagnostic(err.Error())
 }
 
 func (s *Session) Resize(width, height int) {
@@ -247,11 +259,15 @@ func (s *Session) StatusLine() string {
 }
 
 func (s *Session) leftText() string {
-	if s.docName != "" && s.feedback != "" {
-		return s.docName + " · " + s.feedback
+	detail := s.feedback
+	if detail == "" {
+		detail = s.reloadWarning
 	}
-	if s.feedback != "" {
-		return s.feedback
+	if s.docName != "" && detail != "" {
+		return s.docName + " · " + detail
+	}
+	if detail != "" {
+		return detail
 	}
 	return s.docName
 }

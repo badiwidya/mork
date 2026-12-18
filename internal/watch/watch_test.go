@@ -3,6 +3,8 @@ package watch
 import (
 	"bytes"
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -24,45 +26,73 @@ func writeTestFile(t *testing.T, path string, content []byte) {
 	}
 }
 
-func recvReload(t *testing.T, ch <-chan []byte) []byte {
+// Renaming onto the watched path prevents the watcher from reading a
+// partially written file while a large write is still in flight.
+func replaceFileAtomically(t *testing.T, path string, content []byte) {
+	t.Helper()
+
+	tmp := filepath.Join(filepath.Dir(path), ".doc.md.tmp")
+	writeTestFile(t, tmp, content)
+	if err := os.Rename(tmp, path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func recvResult(t *testing.T, ch <-chan Result) Result {
 	t.Helper()
 	select {
-	case data, ok := <-ch:
+	case result, ok := <-ch:
 		if !ok {
-			t.Fatal("reload channel closed, want updated bytes")
+			t.Fatal("reload channel closed, want result")
 		}
-		return data
+		return result
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for reload")
-		return nil
+		return Result{}
 	}
 }
 
-func assertNoReload(t *testing.T, ch <-chan []byte, within time.Duration) {
+func recvContent(t *testing.T, ch <-chan Result, want string) {
 	t.Helper()
-	select {
-	case data, ok := <-ch:
-		if !ok {
-			t.Fatalf("reload channel closed with data %q, want no emission", data)
-		}
-		t.Fatalf("unexpected reload %q, want no emission within %s", data, within)
-	case <-time.After(within):
+	got := recvResult(t, ch)
+	if got.Err != nil {
+		t.Fatalf("reload error = %v, want nil content %q", got.Err, want)
+	}
+	if string(got.Content) != want {
+		t.Fatalf("reload content = %q, want %q", got.Content, want)
 	}
 }
 
-func assertWatchClosed(t *testing.T, ch <-chan []byte) {
+func recvError(t *testing.T, ch <-chan Result, target error) {
 	t.Helper()
-	select {
-	case data, ok := <-ch:
-		if ok {
-			t.Fatalf("channel emitted %q after cancel, want closed", data)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for reload channel to close after cancel")
+	got := recvResult(t, ch)
+	if !errors.Is(got.Err, target) {
+		t.Fatalf("reload error = %v, want errors.Is %v", got.Err, target)
+	}
+	if got.Content != nil {
+		t.Fatalf("reload content length = %d, want nil on error", len(got.Content))
 	}
 }
 
-func startWatch(t *testing.T, path string) (<-chan []byte, context.CancelFunc) {
+func assertWatchClosed(t *testing.T, ch <-chan Result) {
+	t.Helper()
+	// A result already in flight can race cancellation, so drain
+	// until the channel closes instead of requiring immediate close.
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+	for {
+		select {
+		case _, ok := <-ch:
+			if !ok {
+				return
+			}
+		case <-timer.C:
+			t.Fatal("timed out waiting for reload channel to close after cancel")
+		}
+	}
+}
+
+func startWatch(t *testing.T, path string) (<-chan Result, context.CancelFunc) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
@@ -87,9 +117,7 @@ func TestFile(t *testing.T) {
 		ch, cancel := startWatch(t, path)
 
 		writeTestFile(t, path, []byte("# V2\n"))
-		if got := recvReload(t, ch); string(got) != "# V2\n" {
-			t.Fatalf("reload = %q, want %q", got, "# V2\n")
-		}
+		recvContent(t, ch, "# V2\n")
 
 		cancel()
 		assertWatchClosed(t, ch)
@@ -104,14 +132,8 @@ func TestFile(t *testing.T) {
 		ch, cancel := startWatch(t, path)
 
 		for _, want := range []string{"# V2\n", "# V3\n"} {
-			tmp := filepath.Join(dir, ".doc.md.tmp")
-			writeTestFile(t, tmp, []byte(want))
-			if err := os.Rename(tmp, path); err != nil {
-				t.Fatal(err)
-			}
-			if got := recvReload(t, ch); string(got) != want {
-				t.Fatalf("reload = %q, want %q", got, want)
-			}
+			replaceFileAtomically(t, path, []byte(want))
+			recvContent(t, ch, want)
 		}
 
 		cancel()
@@ -125,30 +147,78 @@ func TestFile(t *testing.T) {
 		writeTestFile(t, path, []byte("# V1\n"))
 		ch, cancel := startWatch(t, path)
 
-		writeTestFile(t, path, bytes.Repeat([]byte("a"), int(source.MaxInputBytes)))
-		got := recvReload(t, ch)
-		if int64(len(got)) != source.MaxInputBytes {
-			t.Fatalf("reload length = %d, want %d", len(got), source.MaxInputBytes)
+		replaceFileAtomically(t, path, bytes.Repeat([]byte("a"), int(source.MaxInputBytes)))
+		got := recvResult(t, ch)
+		if got.Err != nil {
+			t.Fatalf("reload error = %v, want nil", got.Err)
+		}
+		if int64(len(got.Content)) != source.MaxInputBytes {
+			t.Fatalf("reload length = %d, want %d", len(got.Content), source.MaxInputBytes)
 		}
 
 		cancel()
 		assertWatchClosed(t, ch)
 	})
 
-	t.Run("20 MiB plus 1 byte keeps previous preview", func(t *testing.T) {
+	t.Run("20 MiB plus 1 byte emits error then recovers", func(t *testing.T) {
 		t.Parallel()
 
 		path := filepath.Join(t.TempDir(), "doc.md")
 		writeTestFile(t, path, []byte("# V1\n"))
 		ch, cancel := startWatch(t, path)
 
-		writeTestFile(t, path, bytes.Repeat([]byte("a"), int(source.MaxInputBytes)+1))
-		assertNoReload(t, ch, 300*time.Millisecond)
+		replaceFileAtomically(t, path, bytes.Repeat([]byte("a"), int(source.MaxInputBytes)+1))
+		recvError(t, ch, source.ErrInputTooLarge)
 
 		writeTestFile(t, path, []byte("# V2\n"))
-		if got := recvReload(t, ch); string(got) != "# V2\n" {
-			t.Fatalf("reload = %q, want %q", got, "# V2\n")
+		recvContent(t, ch, "# V2\n")
+
+		cancel()
+		assertWatchClosed(t, ch)
+	})
+
+	t.Run("remove and restore emits error then content", func(t *testing.T) {
+		t.Parallel()
+
+		path := filepath.Join(t.TempDir(), "doc.md")
+		writeTestFile(t, path, []byte("# V1\n"))
+		ch, cancel := startWatch(t, path)
+
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
 		}
+		recvError(t, ch, fs.ErrNotExist)
+
+		writeTestFile(t, path, []byte("# V2\n"))
+		recvContent(t, ch, "# V2\n")
+
+		writeTestFile(t, path, []byte("# V3\n"))
+		recvContent(t, ch, "# V3\n")
+
+		cancel()
+		assertWatchClosed(t, ch)
+	})
+
+	t.Run("chmod 000 and restore emits error then bytes", func(t *testing.T) {
+		t.Parallel()
+		if os.Geteuid() == 0 {
+			t.Skip("chmod 000 does not restrict root")
+		}
+
+		path := filepath.Join(t.TempDir(), "doc.md")
+		writeTestFile(t, path, []byte("# V1\n"))
+		t.Cleanup(func() { _ = os.Chmod(path, 0o644) })
+		ch, cancel := startWatch(t, path)
+
+		if err := os.Chmod(path, 0o000); err != nil {
+			t.Fatal(err)
+		}
+		recvError(t, ch, fs.ErrPermission)
+
+		if err := os.Chmod(path, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		recvContent(t, ch, "# V1\n")
 
 		cancel()
 		assertWatchClosed(t, ch)

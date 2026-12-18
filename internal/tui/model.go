@@ -7,15 +7,16 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/badiwidya/mdr/internal/session"
+	"github.com/badiwidya/mdr/internal/watch"
 )
 
 type reloadMsg struct {
-	content []byte
+	watch.Result
 }
 
 type Option func(*Model)
 
-func WithReloads(ch <-chan []byte) Option {
+func WithReloads(ch <-chan watch.Result) Option {
 	return func(m *Model) {
 		m.reloads = ch
 	}
@@ -23,7 +24,7 @@ func WithReloads(ch <-chan []byte) Option {
 
 type Model struct {
 	session *session.Session
-	reloads <-chan []byte
+	reloads <-chan watch.Result
 }
 
 func NewModel(s *session.Session, opts ...Option) Model {
@@ -38,23 +39,27 @@ func (m Model) Init() tea.Cmd {
 	return waitReloadCmd(m.reloads)
 }
 
-func waitReloadCmd(ch <-chan []byte) tea.Cmd {
+func waitReloadCmd(ch <-chan watch.Result) tea.Cmd {
 	if ch == nil {
 		return nil
 	}
 	return func() tea.Msg {
-		content, ok := <-ch
+		result, ok := <-ch
 		if !ok {
 			return nil
 		}
-		return reloadMsg{content: content}
+		return reloadMsg{Result: result}
 	}
 }
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case reloadMsg:
-		m.session.Reload(msg.content)
+		if msg.Err != nil {
+			m.session.ReloadFailed(msg.Err)
+		} else {
+			m.session.Reload(msg.Content)
+		}
 		return m, waitReloadCmd(m.reloads)
 	case tea.WindowSizeMsg:
 		m.session.Resize(msg.Width, msg.Height)

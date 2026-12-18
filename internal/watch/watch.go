@@ -15,11 +15,16 @@ const (
 	defaultMaxWait     = 300 * time.Millisecond
 )
 
-func File(ctx context.Context, path string) (<-chan []byte, error) {
+type Result struct {
+	Content []byte
+	Err     error
+}
+
+func File(ctx context.Context, path string) (<-chan Result, error) {
 	return watchFile(ctx, path, defaultQuietPeriod, defaultMaxWait)
 }
 
-func watchFile(ctx context.Context, path string, quiet, maxWait time.Duration) (<-chan []byte, error) {
+func watchFile(ctx context.Context, path string, quiet, maxWait time.Duration) (<-chan Result, error) {
 	absPath, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err
@@ -36,7 +41,7 @@ func watchFile(ctx context.Context, path string, quiet, maxWait time.Duration) (
 	}
 
 	raw := make(chan struct{}, 1)
-	reloads := make(chan []byte, 1)
+	reloads := make(chan Result, 1)
 
 	go pumpEvents(ctx, w, absPath, raw)
 
@@ -73,7 +78,8 @@ func pumpEvents(ctx context.Context, w *fsnotify.Watcher, absPath string, raw ch
 }
 
 func isTargetChange(event fsnotify.Event, absPath string) bool {
-	if !event.Has(fsnotify.Write) && !event.Has(fsnotify.Create) {
+	targetOps := fsnotify.Write | fsnotify.Create | fsnotify.Remove | fsnotify.Rename | fsnotify.Chmod
+	if !event.Has(targetOps) {
 		return false
 	}
 	return filepath.Clean(event.Name) == absPath
@@ -164,7 +170,7 @@ func stopTimer(t *time.Timer) {
 	}
 }
 
-func loadLoop(ctx context.Context, absPath string, triggers <-chan struct{}, reloads chan []byte) {
+func loadLoop(ctx context.Context, absPath string, triggers <-chan struct{}, reloads chan Result) {
 	defer close(reloads)
 
 	for {
@@ -176,15 +182,13 @@ func loadLoop(ctx context.Context, absPath string, triggers <-chan struct{}, rel
 				return
 			}
 			data, err := source.LoadFile(absPath)
-			if err != nil {
-				continue
-			}
+			result := Result{Content: data, Err: err}
 			select {
 			case <-reloads:
 			default:
 			}
 			select {
-			case reloads <- data:
+			case reloads <- result:
 			case <-ctx.Done():
 				return
 			}
