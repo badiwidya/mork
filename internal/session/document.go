@@ -2,6 +2,8 @@ package session
 
 import (
 	"fmt"
+	"net/url"
+	"path"
 	"strings"
 
 	"github.com/rivo/uniseg"
@@ -25,10 +27,12 @@ const (
 )
 
 type inlineSpan struct {
-	text      string
-	dest      string
-	style     inlineStyle
-	hardBreak bool
+	text       string
+	dest       string
+	imageSrc   string // non-empty only for image placeholder spans
+	imageLabel string // sanitized alt text or filename fallback
+	style      inlineStyle
+	hardBreak  bool
 }
 
 type block struct {
@@ -303,6 +307,8 @@ func (e *inlineExtractor) appendInline(child ast.Node, st inlineStyle, dest stri
 	case *ast.Link:
 		linkDest := sanitize.Diagnostic(string(n.Destination))
 		e.appendInlines(n, st|styleLink, linkDest)
+	case *ast.Image:
+		e.appendImage(n, st, dest)
 	case *ast.AutoLink:
 		e.appendAutoLink(n, st)
 	case *ast.RawHTML:
@@ -391,6 +397,112 @@ func (e *inlineExtractor) appendRawHTML(n *ast.RawHTML) {
 	}
 	txt := sanitize.Text(string(n.Segments.Value(e.src)))
 	e.appendSpan(txt, stylePlain, "")
+}
+
+func (e *inlineExtractor) appendImage(n *ast.Image, st inlineStyle, outerDest string) {
+	imgSrc := sanitize.Diagnostic(string(n.Destination))
+	label := imagePlaceholderLabel(e.imageAltText(n), imgSrc)
+	clickDest := imgSrc
+	if outerDest != "" {
+		clickDest = outerDest
+	}
+	spanStyle := st
+	if clickDest != "" {
+		spanStyle |= styleLink
+	}
+	e.spans = append(e.spans, inlineSpan{
+		text:       formatImagePlaceholder(label, false),
+		dest:       clickDest,
+		imageSrc:   imgSrc,
+		imageLabel: label,
+		style:      spanStyle,
+	})
+}
+
+func (e *inlineExtractor) imageAltText(parent ast.Node) string {
+	var b strings.Builder
+	e.appendImageAltText(parent, &b)
+	return strings.Join(strings.Fields(b.String()), " ")
+}
+
+func (e *inlineExtractor) appendImageAltText(parent ast.Node, b *strings.Builder) {
+	for child := parent.FirstChild(); child != nil; child = child.NextSibling() {
+		switch n := child.(type) {
+		case *ast.Text:
+			if n.IsRaw() {
+				b.WriteString(sanitize.Text(string(n.Value(e.src))))
+			} else {
+				b.WriteString(decodeProseBytes(n.Value(e.src)))
+			}
+			if n.HardLineBreak() || n.SoftLineBreak() {
+				b.WriteString(" ")
+			}
+		case *ast.String:
+			if n.IsCode() || n.IsRaw() {
+				b.WriteString(sanitize.Text(string(n.Value)))
+			} else {
+				b.WriteString(decodeProseBytes(n.Value))
+			}
+		case *ast.CodeSpan:
+			b.WriteString(sanitize.Text(e.codeSpanText(n)))
+		default:
+			e.appendImageAltText(n, b)
+		}
+	}
+}
+
+func imagePlaceholderLabel(alt, dest string) string {
+	if alt != "" {
+		return alt
+	}
+	if name := imageFilename(dest); name != "" {
+		return name
+	}
+	return "image"
+}
+
+func imageFilename(dest string) string {
+	trimmed := strings.TrimSpace(dest)
+	if trimmed == "" {
+		return ""
+	}
+	rawPath := trimmed
+	if u, err := url.Parse(trimmed); err == nil {
+		rawPath = u.Path
+		if rawPath == "" {
+			rawPath = u.Opaque
+		}
+	}
+	rawPath = strings.TrimRight(rawPath, "/")
+	if rawPath == "" {
+		return ""
+	}
+	base := path.Base(strings.ReplaceAll(rawPath, "\\", "/"))
+	if base == "" || base == "." || base == "/" {
+		return ""
+	}
+	return strings.TrimSpace(sanitize.Text(base))
+}
+
+func formatImagePlaceholder(label string, unavailable bool) string {
+	if unavailable {
+		return "[image unavailable: " + label + "]"
+	}
+	return "[image: " + label + "]"
+}
+
+func resolveDocumentImages(doc *document, baseDir string) {
+	for i := range doc.blocks {
+		for j := range doc.blocks[i].spans {
+			span := &doc.blocks[i].spans[j]
+			// Wrapped images open their outer link, so inner-file
+			// availability must not mark them unavailable.
+			if span.imageSrc == "" || span.dest != span.imageSrc {
+				continue
+			}
+			span.text = formatImagePlaceholder(span.imageLabel, isLocalImageUnavailable(baseDir, span.imageSrc))
+		}
+	}
 }
 
 func emphasisStyle(st inlineStyle, level int) inlineStyle {

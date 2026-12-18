@@ -449,7 +449,6 @@ func TestLinkUnsupportedDestinationsLeavePreview(t *testing.T) {
 		want string
 	}{
 		{name: "text file", dest: "note.txt", want: "unsupported file format"},
-		{name: "image file", dest: "photo.png", want: "unsupported file format"},
 		{name: "directory", dest: "subdir/", want: "is a directory"},
 		{name: "file URL", dest: "file:///etc/passwd", want: "unsupported link destination"},
 		{name: "javascript URL", dest: "javascript:alert(1)", want: "unsupported link destination"},
@@ -469,7 +468,6 @@ func TestLinkUnsupportedDestinationsLeavePreview(t *testing.T) {
 
 			dir := t.TempDir()
 			linkWriteFile(t, filepath.Join(dir, "note.txt"), "# Note\n")
-			linkWriteFile(t, filepath.Join(dir, "photo.png"), "png\n")
 			linkWriteFile(t, filepath.Join(dir, "other.md"), "# Other\n")
 			if err := os.Mkdir(filepath.Join(dir, "subdir"), 0o755); err != nil {
 				t.Fatalf("Mkdir(subdir) error = %v", err)

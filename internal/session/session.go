@@ -52,6 +52,13 @@ func (s *Session) SetDocumentName(name string) {
 
 func (s *Session) SetBaseDir(dir string) {
 	s.baseDir = dir
+	resolveDocumentImages(&s.doc, s.baseDir)
+	if len(s.visits) > 0 {
+		s.visits[s.visitIndex].baseDir = dir
+		s.visits[s.visitIndex].doc = s.doc
+	}
+	s.rebuildLayout()
+	s.clampOffset()
 }
 
 func (s *Session) SetExternalOpener(fn func(target string) error) {
@@ -77,7 +84,7 @@ func (s *Session) HandleClick(x, y int) {
 	switch resolved.kind {
 	case linkLocalMarkdown:
 		s.openLocalMarkdown(resolved.target)
-	case linkExternalURL, linkExternalPDF:
+	case linkExternalURL, linkExternalPDF, linkExternalImage:
 		s.openExternalTarget(resolved.target)
 	default:
 		s.feedback = sanitize.Diagnostic(errUnsupportedDestination.Error())
@@ -107,6 +114,7 @@ func (s *Session) openExternalTarget(target string) {
 
 func (s *Session) setDocument(content []byte) {
 	s.doc = parseDocument(content)
+	resolveDocumentImages(&s.doc, s.baseDir)
 	s.rebuildLayout()
 }
 
@@ -163,6 +171,7 @@ func (s *Session) restoreVisit(v visit) {
 	s.doc = v.doc
 	s.docName = v.docName
 	s.baseDir = v.baseDir
+	resolveDocumentImages(&s.doc, s.baseDir)
 	s.rebuildLayout()
 	s.anchor = v.anchor
 	s.hasAnchor = v.hasAnchor

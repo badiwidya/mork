@@ -20,6 +20,7 @@ const (
 	linkLocalMarkdown
 	linkExternalURL
 	linkExternalPDF
+	linkExternalImage
 )
 
 type resolvedLink struct {
@@ -67,14 +68,30 @@ func resolveLocalLink(baseDir string, u *url.URL, trimmed string) (resolvedLink,
 		return resolvedLink{}, unsupportedDestinationError(trimmed)
 	}
 	target := resolveLocalPath(baseDir, u.Path)
-	if strings.EqualFold(filepath.Ext(target), ".pdf") {
-		safeTarget, err := validateLocalPDF(target)
+	kind := linkLocalMarkdown
+	switch {
+	case strings.EqualFold(filepath.Ext(target), ".pdf"):
+		kind = linkExternalPDF
+	case isImageExt(target):
+		kind = linkExternalImage
+	}
+	if kind != linkLocalMarkdown {
+		safeTarget, err := validateLocalExternalFile(target)
 		if err != nil {
 			return resolvedLink{}, err
 		}
-		return resolvedLink{kind: linkExternalPDF, target: safeTarget}, nil
+		return resolvedLink{kind: kind, target: safeTarget}, nil
 	}
 	return resolvedLink{kind: linkLocalMarkdown, target: target}, nil
+}
+
+func isImageExt(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".ico", ".tif", ".tiff", ".avif":
+		return true
+	default:
+		return false
+	}
 }
 
 func resolveLocalPath(baseDir, path string) string {
@@ -84,26 +101,29 @@ func resolveLocalPath(baseDir, path string) string {
 	return filepath.Join(baseDir, path)
 }
 
-func validateLocalPDF(path string) (string, error) {
+func validateLocalExternalFile(path string) (string, error) {
 	cleanPath := filepath.Clean(path)
 	safePath := sanitize.Diagnostic(cleanPath)
 	absPath, err := filepath.Abs(cleanPath)
 	if err != nil {
-		return "", wrapLocalPDFError(safePath, err)
+		return "", wrapLocalExternalError(safePath, err)
 	}
 	// Document links may reference any local file, so the allowed root is
 	// the filesystem root; Abs above has already removed dot segments.
 	root, err := os.OpenRoot(string(filepath.Separator))
 	if err != nil {
-		return "", wrapLocalPDFError(safePath, err)
+		return "", wrapLocalExternalError(safePath, err)
 	}
 	defer func() { _ = root.Close() }()
 	info, err := root.Stat(strings.TrimPrefix(absPath, string(filepath.Separator)))
 	if err != nil {
-		return "", wrapLocalPDFError(safePath, err)
+		return "", wrapLocalExternalError(safePath, err)
 	}
 	if info.IsDir() {
 		return "", fmt.Errorf("cannot open %q: %w", safePath, source.ErrIsDirectory)
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("cannot open %q: not a regular file", safePath)
 	}
 	// A leading dash would be parsed as a flag by xdg-open.
 	if !filepath.IsAbs(cleanPath) && strings.HasPrefix(cleanPath, "-") {
@@ -112,7 +132,7 @@ func validateLocalPDF(path string) (string, error) {
 	return cleanPath, nil
 }
 
-func wrapLocalPDFError(safePath string, err error) error {
+func wrapLocalExternalError(safePath string, err error) error {
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return fmt.Errorf("cannot open %q: %w", safePath, fs.ErrNotExist)
@@ -121,4 +141,37 @@ func wrapLocalPDFError(safePath string, err error) error {
 	default:
 		return fmt.Errorf("cannot open %q: %s", safePath, sanitize.Diagnostic(err.Error()))
 	}
+}
+
+// isLocalImageUnavailable reports whether imgSrc refers to a local path within
+// baseDir and its descendants that is missing or not a regular file.
+// Remote URLs, non-local paths (absolute or parent traversal), and symlinks
+// escaping baseDir return false so they remain normal placeholders without
+// probing outside baseDir.
+func isLocalImageUnavailable(baseDir, imgSrc string) bool {
+	trimmed := strings.TrimSpace(imgSrc)
+	if trimmed == "" || baseDir == "" {
+		return false
+	}
+	if sanitize.Diagnostic(trimmed) != trimmed || strings.ContainsRune(trimmed, '\x00') {
+		return false
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Scheme != "" || u.Host != "" || u.Opaque != "" || strings.ContainsAny(trimmed, "#?") {
+		return false
+	}
+	rel := filepath.Clean(u.Path)
+	if !filepath.IsLocal(rel) {
+		return false
+	}
+	root, err := os.OpenRoot(baseDir)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = root.Close() }()
+	info, err := root.Stat(rel)
+	if err != nil {
+		return errors.Is(err, fs.ErrNotExist)
+	}
+	return !info.Mode().IsRegular()
 }
