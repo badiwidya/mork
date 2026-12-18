@@ -27,6 +27,7 @@ const (
 	blockSeparator
 	blockRaw
 	blockTable
+	blockCode
 )
 
 type inlineSpan struct {
@@ -50,6 +51,7 @@ type block struct {
 	spans          []inlineSpan
 	rawLines       []string
 	table          *tableData
+	code           *codeData
 }
 
 type prefixKind uint8
@@ -157,9 +159,9 @@ func (e *blockExtractor) extractBlock(child ast.Node, quoteDepth int) {
 	case *extast.Table:
 		e.extractTable(n, quoteDepth)
 	case *ast.FencedCodeBlock:
-		e.appendRawBlock(quoteDepth, e.fencedCodeLines(n))
+		e.extractFencedCodeBlock(n, quoteDepth)
 	case *ast.CodeBlock:
-		e.appendRawBlock(quoteDepth, e.segmentLines(child.Lines()))
+		e.extractIndentedCodeBlock(n, quoteDepth)
 	case *ast.HTMLBlock:
 		e.extractHTMLBlock(n, quoteDepth)
 	case *ast.LinkReferenceDefinition:
@@ -362,17 +364,6 @@ func (e *blockExtractor) extractUnknownBlock(child ast.Node, quoteDepth int) {
 
 func (e *blockExtractor) appendRawBlock(quoteDepth int, lines []string) {
 	e.blocks = append(e.blocks, block{kind: blockRaw, quoteDepth: quoteDepth, rawLines: lines})
-}
-
-func (e *blockExtractor) fencedCodeLines(n *ast.FencedCodeBlock) []string {
-	lines := e.segmentLines(n.Lines())
-	if len(lines) == 0 && n.Info != nil {
-		info := strings.TrimSuffix(string(n.Info.Segment.Value(e.src)), "\n")
-		if info != "" {
-			lines = []string{info}
-		}
-	}
-	return lines
 }
 
 func (e *blockExtractor) segmentLines(segs *text.Segments) []string {

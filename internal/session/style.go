@@ -24,32 +24,48 @@ const (
 )
 
 type palette struct {
-	bgParam         string
-	fgParam         string
-	quoteBarParam   string
-	ruleParam       string
-	listMarkerParam string
-	taskUnchecked   string
-	taskChecked     string
-	codeParam       string
-	linkParam       string
-	headingParams   [6][]string
-	statusOpen      string
+	bgParam           string
+	fgParam           string
+	quoteBarParam     string
+	ruleParam         string
+	listMarkerParam   string
+	taskUnchecked     string
+	taskChecked       string
+	codeParam         string
+	linkParam         string
+	codeBgParam       string
+	codeKeywordParam  string
+	codeStringParam   string
+	codeCommentParam  string
+	codeNumberParam   string
+	codeFuncParam     string
+	codeTypeParam     string
+	codeOperatorParam string
+	headingParams     [6][]string
+	statusOpen        string
 }
 
 func paletteForTheme(t config.Theme) palette {
 	switch t {
 	case config.ThemeLight:
 		return palette{
-			bgParam:         "48;2;250;250;248",
-			fgParam:         "38;2;36;41;47",
-			quoteBarParam:   "38;2;110;119;129",
-			ruleParam:       "38;2;175;184;193",
-			listMarkerParam: "38;2;87;96;106",
-			taskUnchecked:   "38;2;110;119;129",
-			taskChecked:     "38;2;26;127;55",
-			codeParam:       "38;2;149;56;0",
-			linkParam:       "38;2;9;105;218",
+			bgParam:           "48;2;250;250;248",
+			fgParam:           "38;2;36;41;47",
+			quoteBarParam:     "38;2;110;119;129",
+			ruleParam:         "38;2;175;184;193",
+			listMarkerParam:   "38;2;87;96;106",
+			taskUnchecked:     "38;2;110;119;129",
+			taskChecked:       "38;2;26;127;55",
+			codeParam:         "38;2;149;56;0",
+			linkParam:         "38;2;9;105;218",
+			codeBgParam:       "48;2;240;242;245",
+			codeKeywordParam:  "38;2;130;80;223",
+			codeStringParam:   "38;2;26;127;55",
+			codeCommentParam:  "38;2;110;119;129",
+			codeNumberParam:   "38;2;149;56;0",
+			codeFuncParam:     "38;2;9;105;218",
+			codeTypeParam:     "38;2;191;57;137",
+			codeOperatorParam: "38;2;87;96;106",
 			headingParams: [6][]string{
 				{"1", "4", "38;2;9;105;218"},
 				{"1", "38;2;130;80;223"},
@@ -62,15 +78,23 @@ func paletteForTheme(t config.Theme) palette {
 		}
 	case config.ThemeDark:
 		return palette{
-			bgParam:         "48;2;24;26;31",
-			fgParam:         "38;2;220;223;228",
-			quoteBarParam:   "38;2;127;132;142",
-			ruleParam:       "38;2;75;82;99",
-			listMarkerParam: "38;2;157;165;180",
-			taskUnchecked:   "38;2;127;132;142",
-			taskChecked:     "38;2;152;195;121",
-			codeParam:       "38;2;229;192;123",
-			linkParam:       "38;2;97;175;239",
+			bgParam:           "48;2;24;26;31",
+			fgParam:           "38;2;220;223;228",
+			quoteBarParam:     "38;2;127;132;142",
+			ruleParam:         "38;2;75;82;99",
+			listMarkerParam:   "38;2;157;165;180",
+			taskUnchecked:     "38;2;127;132;142",
+			taskChecked:       "38;2;152;195;121",
+			codeParam:         "38;2;229;192;123",
+			linkParam:         "38;2;97;175;239",
+			codeBgParam:       "48;2;33;37;43",
+			codeKeywordParam:  "38;2;198;120;221",
+			codeStringParam:   "38;2;152;195;121",
+			codeCommentParam:  "38;2;127;132;142",
+			codeNumberParam:   "38;2;229;192;123",
+			codeFuncParam:     "38;2;97;175;239",
+			codeTypeParam:     "38;2;86;182;194",
+			codeOperatorParam: "38;2;86;182;194",
 			headingParams: [6][]string{
 				{"1", "4", "38;2;86;182;194"},
 				{"1", "38;2;97;175;239"},
@@ -83,13 +107,20 @@ func paletteForTheme(t config.Theme) palette {
 		}
 	default:
 		return palette{
-			quoteBarParam:   "2",
-			ruleParam:       "2",
-			listMarkerParam: "2",
-			taskUnchecked:   "2",
-			taskChecked:     "32",
-			codeParam:       "33",
-			linkParam:       "36",
+			quoteBarParam:     "2",
+			ruleParam:         "2",
+			listMarkerParam:   "2",
+			taskUnchecked:     "2",
+			taskChecked:       "32",
+			codeParam:         "33",
+			linkParam:         "36",
+			codeKeywordParam:  "35",
+			codeStringParam:   "32",
+			codeCommentParam:  "2",
+			codeNumberParam:   "33",
+			codeFuncParam:     "34",
+			codeTypeParam:     "36",
+			codeOperatorParam: "36",
 			headingParams: [6][]string{
 				{"1", "4", "36"},
 				{"1", "34"},
@@ -135,6 +166,37 @@ func (p palette) sgr(params ...string) string {
 		return ""
 	}
 	return "\x1b[" + strings.Join(all, ";") + "m"
+}
+
+func (p palette) codeSGR(fgParam string) string {
+	var params []string
+	bg := p.codeBgParam
+	if bg == "" {
+		bg = p.bgParam
+	}
+	if bg != "" {
+		params = append(params, bg)
+	}
+	if fgParam != "" {
+		params = append(params, fgParam)
+	} else if p.hasSurface() && p.fgParam != "" {
+		params = append(params, p.fgParam)
+	}
+	if len(params) == 0 {
+		return ""
+	}
+	return "\x1b[" + strings.Join(params, ";") + "m"
+}
+
+func (p palette) codeLinePad(content string, visualWidth, availWidth int) (string, int) {
+	if p.codeBgParam == "" {
+		return content, visualWidth
+	}
+	pad := max(0, availWidth-visualWidth)
+	if pad == 0 {
+		return content, visualWidth
+	}
+	return content + p.apply(p.codeSGR(""), strings.Repeat(" ", pad)), availWidth
 }
 
 func (p palette) apply(open, text string) string {

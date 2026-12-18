@@ -517,10 +517,16 @@ func (s *Session) handleReadingKey(key string) bool {
 			s.setOffset(0)
 			return false
 		case pending == "]" && key == "h":
-			s.stepHeading(1)
+			s.stepBlock(blockHeading, 1)
 			return false
 		case pending == "[" && key == "h":
-			s.stepHeading(-1)
+			s.stepBlock(blockHeading, -1)
+			return false
+		case pending == "]" && key == "c":
+			s.stepBlock(blockCode, 1)
+			return false
+		case pending == "[" && key == "c":
+			s.stepBlock(blockCode, -1)
 			return false
 		case key == "esc":
 			return false
@@ -562,14 +568,14 @@ func (s *Session) handleReadingKey(key string) bool {
 	return false
 }
 
-func (s *Session) stepHeading(dir int) {
+func (s *Session) stepBlock(kind blockKind, dir int) {
 	if len(s.layout.lines) == 0 {
 		return
 	}
 	var lines []int
 	lastBlock := -1
 	for lineIdx, a := range s.layout.anchors {
-		if a.textOffset < 0 || a.blockIdx == lastBlock || s.doc.blocks[a.blockIdx].kind != blockHeading {
+		if a.textOffset < 0 || a.blockIdx == lastBlock || s.doc.blocks[a.blockIdx].kind != kind {
 			continue
 		}
 		lastBlock = a.blockIdx

@@ -157,7 +157,7 @@ func TestSessionReload(t *testing.T) {
 		s := session.New([]byte("# V1\n"), 60, 10)
 		s.Reload([]byte("Intro\n\n```go\nfmt.Println(\"hi\")\n"))
 
-		joined := strings.Join(s.VisibleLines(), "\n")
+		joined := stripANSI(strings.Join(s.VisibleLines(), "\n"))
 		if !strings.Contains(joined, "Intro") {
 			t.Errorf("VisibleLines() = %q, want containing Intro", joined)
 		}

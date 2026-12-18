@@ -240,7 +240,7 @@ func TestMarkdownUnfinishedMarkupReadable(t *testing.T) {
 func TestMarkdownUnclosedCodeFenceReadable(t *testing.T) {
 	t.Parallel()
 
-	got := joinedLines(t, "Intro\n\n```go\nfmt.Println(\"hi\")\n", 60)
+	got := stripANSI(joinedLines(t, "Intro\n\n```go\nfmt.Println(\"hi\")\n", 60))
 	for _, want := range []string{"Intro", "fmt.Println(\"hi\")"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("VisibleLines() = %q, want substring %q", got, want)

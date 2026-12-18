@@ -177,6 +177,11 @@ func layoutBlock(b block, width int, pal palette) []laidLine {
 			return nil
 		}
 		return prefixLaidLines(firstPrefix, contPrefix, totalPrefixW, layoutTable(b.table, availWidth, pal))
+	case blockCode:
+		if b.code == nil {
+			return nil
+		}
+		return prefixLaidLines(firstPrefix, contPrefix, totalPrefixW, layoutCodeBlock(b.code, availWidth, pal))
 	default:
 		return nil
 	}
