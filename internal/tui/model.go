@@ -11,20 +11,33 @@ import (
 )
 
 type reloadMsg struct {
+	gen uint64
 	watch.Result
 }
 
 type Option func(*Model)
 
-func WithReloads(ch <-chan watch.Result) Option {
+type WatcherFunc func(path string) (reloads <-chan watch.Result, stop func(), err error)
+
+func WithWatcher(fn WatcherFunc) Option {
 	return func(m *Model) {
-		m.reloads = ch
+		if fn != nil {
+			m.watcher = &watchState{start: fn}
+		}
 	}
+}
+
+type watchState struct {
+	start   WatcherFunc
+	path    string
+	gen     uint64
+	reloads <-chan watch.Result
+	stop    func()
 }
 
 type Model struct {
 	session *session.Session
-	reloads <-chan watch.Result
+	watcher *watchState
 }
 
 func NewModel(s *session.Session, opts ...Option) Model {
@@ -36,10 +49,50 @@ func NewModel(s *session.Session, opts ...Option) Model {
 }
 
 func (m Model) Init() tea.Cmd {
-	return waitReloadCmd(m.reloads)
+	return m.syncWatcher()
 }
 
-func waitReloadCmd(ch <-chan watch.Result) tea.Cmd {
+func (m Model) syncWatcher() tea.Cmd {
+	if m.watcher == nil || m.watcher.start == nil {
+		return nil
+	}
+	target := m.session.FilePath()
+	if target == m.watcher.path {
+		return nil
+	}
+	m.stopWatcher()
+	if target == "" {
+		return nil
+	}
+	ch, stop, err := m.watcher.start(target)
+	if err != nil || ch == nil {
+		// Hot reload is best-effort; keep reading without a watcher if it cannot start.
+		if stop != nil {
+			stop()
+		}
+		m.watcher.path = target
+		return nil
+	}
+	m.watcher.path = target
+	m.watcher.reloads = ch
+	m.watcher.stop = stop
+	return waitReloadCmd(m.watcher.gen, ch)
+}
+
+func (m Model) stopWatcher() {
+	if m.watcher == nil {
+		return
+	}
+	if m.watcher.stop != nil {
+		m.watcher.stop()
+	}
+	m.watcher.stop = nil
+	m.watcher.reloads = nil
+	m.watcher.path = ""
+	m.watcher.gen++
+}
+
+func waitReloadCmd(gen uint64, ch <-chan watch.Result) tea.Cmd {
 	if ch == nil {
 		return nil
 	}
@@ -48,36 +101,42 @@ func waitReloadCmd(ch <-chan watch.Result) tea.Cmd {
 		if !ok {
 			return nil
 		}
-		return reloadMsg{Result: result}
+		return reloadMsg{gen: gen, Result: result}
 	}
 }
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case reloadMsg:
+		if m.watcher == nil || msg.gen != m.watcher.gen || m.watcher.path == "" || m.session.FilePath() != m.watcher.path {
+			return m, nil
+		}
 		if msg.Err != nil {
 			m.session.ReloadFailed(msg.Err)
 		} else {
 			m.session.Reload(msg.Content)
 		}
-		return m, waitReloadCmd(m.reloads)
+		return m, waitReloadCmd(m.watcher.gen, m.watcher.reloads)
 	case tea.WindowSizeMsg:
 		m.session.Resize(msg.Width, msg.Height)
 		return m, nil
 	case tea.KeyPressMsg:
 		key := msg.String()
 		if key == "ctrl+c" {
+			m.stopWatcher()
 			return m, tea.Quit
 		}
 		if m.session.HandleKey(key) {
+			m.stopWatcher()
 			return m, tea.Quit
 		}
-		return m, nil
+		return m, m.syncWatcher()
 	case tea.MouseClickMsg:
-		if msg.Button == tea.MouseLeft {
-			m.session.HandleClick(msg.X, msg.Y)
+		if msg.Button != tea.MouseLeft {
+			return m, nil
 		}
-		return m, nil
+		m.session.HandleClick(msg.X, msg.Y)
+		return m, m.syncWatcher()
 	default:
 		return m, nil
 	}

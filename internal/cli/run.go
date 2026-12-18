@@ -155,21 +155,19 @@ func Run(args []string, deps Deps) int {
 		return 1
 	}
 
-	var runOpts []tui.Option
-	if cfg.HotReload && doc.watchPath != "" {
-		watchCtx, cancelWatch := context.WithCancel(context.Background())
-		defer cancelWatch()
-		// Hot reload is best-effort: keep reading even if the file watcher cannot start.
-		if reloads, err := watch.File(watchCtx, doc.watchPath); err == nil {
-			runOpts = append(runOpts, tui.WithReloads(reloads))
-		}
-	}
+	runOpts, cancelWatch := watcherOptions(cfg.HotReload)
+	defer cancelWatch()
 
 	sess := session.New(doc.content, 0, 0)
 	sess.SetTheme(cfg.Theme)
 	sess.SetMaxWidth(cfg.MaxWidth)
 	sess.SetDocumentName(doc.name)
 	sess.SetBaseDir(doc.baseDir)
+	if doc.watchPath != "" {
+		sess.SetFilePath(doc.watchPath)
+	} else {
+		sess.SetSnapshot()
+	}
 	if deps.OpenExternal != nil {
 		sess.SetExternalOpener(deps.OpenExternal)
 	}
@@ -181,6 +179,23 @@ func Run(args []string, deps Deps) int {
 		return 1
 	}
 	return 0
+}
+
+func watcherOptions(enabled bool) ([]tui.Option, context.CancelFunc) {
+	if !enabled {
+		return nil, func() {}
+	}
+	watchCtx, cancelWatch := context.WithCancel(context.Background())
+	opts := []tui.Option{tui.WithWatcher(func(path string) (<-chan watch.Result, func(), error) {
+		fileCtx, cancelFile := context.WithCancel(watchCtx)
+		reloads, err := watch.File(fileCtx, path)
+		if err != nil {
+			cancelFile()
+			return nil, nil, err
+		}
+		return reloads, cancelFile, nil
+	})}
+	return opts, cancelWatch
 }
 
 type loadedInput struct {

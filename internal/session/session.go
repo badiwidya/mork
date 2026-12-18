@@ -17,8 +17,10 @@ type visit struct {
 	anchor    lineAnchor
 	docName   string
 	baseDir   string
+	filePath  string
 	offset    int
 	hasAnchor bool
+	snapshot  bool
 }
 
 type Session struct {
@@ -28,6 +30,7 @@ type Session struct {
 	theme         config.Theme
 	docName       string
 	baseDir       string
+	filePath      string
 	feedback      string
 	reloadWarning string
 	openExternal  func(target string) error
@@ -40,6 +43,7 @@ type Session struct {
 	pendingKey    string
 	helpOpen      bool
 	hasAnchor     bool
+	snapshot      bool
 }
 
 func New(content []byte, width, height int) *Session {
@@ -98,6 +102,32 @@ func (s *Session) SetBaseDir(dir string) {
 	s.clampOffset()
 }
 
+func (s *Session) SetFilePath(path string) {
+	if path == "" {
+		s.filePath = ""
+	} else {
+		s.filePath = filepath.Clean(path)
+		s.snapshot = false
+	}
+	if len(s.visits) > 0 {
+		s.visits[s.visitIndex].filePath = s.filePath
+		s.visits[s.visitIndex].snapshot = s.snapshot
+	}
+}
+
+func (s *Session) SetSnapshot() {
+	s.snapshot = true
+	s.filePath = ""
+	if len(s.visits) > 0 {
+		s.visits[s.visitIndex].snapshot = true
+		s.visits[s.visitIndex].filePath = ""
+	}
+}
+
+func (s *Session) FilePath() string {
+	return s.filePath
+}
+
 func (s *Session) SetExternalOpener(fn func(target string) error) {
 	s.openExternal = fn
 }
@@ -140,6 +170,8 @@ func (s *Session) followSameDocAnchor(fragment string) {
 		doc:       s.doc,
 		docName:   s.docName,
 		baseDir:   s.baseDir,
+		filePath:  s.filePath,
+		snapshot:  s.snapshot,
 		anchor:    lineAnchor{blockIdx: blockIdx, textOffset: 0},
 		hasAnchor: true,
 	})
@@ -169,6 +201,8 @@ func (s *Session) openLocalMarkdown(targetPath, fragment string) {
 		anchor:    anchor,
 		docName:   sanitize.Diagnostic(filepath.Base(clean)),
 		baseDir:   filepath.Dir(clean),
+		filePath:  clean,
+		snapshot:  false,
 		hasAnchor: hasAnchor,
 	})
 }
@@ -225,8 +259,10 @@ func (s *Session) snapshotVisit() visit {
 		anchor:    anchor,
 		docName:   s.docName,
 		baseDir:   s.baseDir,
+		filePath:  s.filePath,
 		offset:    s.offset,
 		hasAnchor: hasAnchor,
+		snapshot:  s.snapshot,
 	}
 }
 
@@ -238,6 +274,9 @@ func (s *Session) restoreVisit(v visit) {
 	s.doc = v.doc
 	s.docName = v.docName
 	s.baseDir = v.baseDir
+	s.filePath = v.filePath
+	s.snapshot = v.snapshot
+	s.reloadWarning = ""
 	resolveDocumentImages(&s.doc, s.baseDir)
 	s.rebuildLayout()
 	s.anchor = v.anchor
@@ -270,6 +309,9 @@ func (s *Session) moveTo(target int) {
 }
 
 func (s *Session) Reload(content []byte) {
+	if s.snapshot {
+		return
+	}
 	s.reloadWarning = ""
 	s.setDocument(content)
 	s.hasAnchor = false
@@ -280,6 +322,9 @@ func (s *Session) Reload(content []byte) {
 }
 
 func (s *Session) ReloadFailed(err error) {
+	if s.snapshot {
+		return
+	}
 	if err == nil {
 		return
 	}

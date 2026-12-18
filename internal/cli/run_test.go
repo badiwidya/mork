@@ -704,6 +704,117 @@ func TestRunPipedStdinRequiresControllingTerminalAndTerminalOutput(t *testing.T)
 	}
 }
 
+func keyPress(r rune) tea.KeyPressMsg {
+	return tea.KeyPressMsg{Code: r, Text: string(r)}
+}
+
+func updateModel(t *testing.T, model tui.Model, msg tea.Msg) (tui.Model, tea.Cmd) {
+	t.Helper()
+
+	updated, cmd := model.Update(msg)
+	result, ok := updated.(tui.Model)
+	if !ok {
+		t.Fatalf("Update(%T) returned %T, want tui.Model", msg, updated)
+	}
+	return result, cmd
+}
+
+func waitReload(t *testing.T, cmd tea.Cmd) tea.Msg {
+	t.Helper()
+
+	if cmd == nil {
+		t.Fatal("cmd = nil, want reload wait command")
+	}
+	msgCh := make(chan tea.Msg, 1)
+	go func() {
+		msgCh <- cmd()
+	}()
+	select {
+	case msg := <-msgCh:
+		if msg == nil {
+			t.Fatal("reload cmd() = nil, want reload message")
+		}
+		return msg
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for hot reload")
+		return nil
+	}
+}
+
+type guardedReader struct {
+	r        io.Reader
+	done     bool
+	afterEOF int
+}
+
+func (g *guardedReader) Read(p []byte) (int, error) {
+	if g.done {
+		g.afterEOF++
+		return 0, errors.New("stdin read after EOF")
+	}
+	n, err := g.r.Read(p)
+	if errors.Is(err, io.EOF) {
+		g.done = true
+	}
+	return n, err
+}
+
+func runSnapshotLiveScenario(t *testing.T, s *session.Session, opts []tui.Option, guidePath string) error {
+	t.Helper()
+
+	s.Resize(40, 10)
+	model := tui.NewModel(s, opts...)
+	if cmd := model.Init(); cmd != nil {
+		t.Fatal("Init() on stdin snapshot = non-nil, want nil")
+	}
+	if content := model.View().Content; !strings.Contains(content, "Snapshot") {
+		t.Fatalf("snapshot view = %q, want containing Snapshot", content)
+	}
+
+	model, cmd := updateModel(t, model, tea.MouseClickMsg{Button: tea.MouseLeft, X: 0, Y: 2})
+	if cmd == nil {
+		t.Fatal("click from snapshot cmd = nil, want watcher command")
+	}
+	if content := model.View().Content; !strings.Contains(content, "Guide V1") {
+		t.Fatalf("view after click = %q, want containing Guide V1", content)
+	}
+
+	writeFile(t, guidePath, "# Guide V2\n")
+	model, _ = updateModel(t, model, waitReload(t, cmd))
+	if content := model.View().Content; !strings.Contains(content, "Guide V2") {
+		t.Fatalf("view after reload = %q, want containing Guide V2", content)
+	}
+
+	model, backCmd := updateModel(t, model, keyPress('h'))
+	if backCmd != nil {
+		t.Fatalf("Back cmd = %v, want nil", backCmd)
+	}
+	if content := model.View().Content; !strings.Contains(content, "Snapshot") || strings.Contains(content, "Guide V2") {
+		t.Fatalf("view after Back = %q, want original snapshot", content)
+	}
+
+	writeFile(t, guidePath, "# Guide Ignored\n")
+	if content := model.View().Content; !strings.Contains(content, "Snapshot") || strings.Contains(content, "Ignored") {
+		t.Fatalf("view after snapshot save = %q, want original snapshot", content)
+	}
+
+	model, forwardCmd := updateModel(t, model, keyPress('l'))
+	if forwardCmd == nil {
+		t.Fatal("Forward cmd = nil, want watcher command")
+	}
+	writeFile(t, guidePath, "# Guide V3\n")
+	model, _ = updateModel(t, model, waitReload(t, forwardCmd))
+	if content := model.View().Content; !strings.Contains(content, "Guide V3") {
+		t.Fatalf("view after Forward reload = %q, want containing Guide V3", content)
+	}
+
+	_, quitCmd := updateModel(t, model, keyPress('q'))
+	if quitCmd == nil {
+		t.Fatal("quit cmd = nil, want tea.Quit")
+	}
+	return nil
+}
+
 func TestRunHotReload(t *testing.T) {
 	t.Parallel()
 
@@ -718,14 +829,10 @@ func TestRunHotReload(t *testing.T) {
 			}
 			model := tui.NewModel(s, opts...)
 			if len(opts) != 1 {
-				t.Fatalf("runner opts = %d, want 1 reload option", len(opts))
+				t.Fatalf("runner opts = %d, want 1 watcher option", len(opts))
 			}
 			if before := model.View().Content; !strings.Contains(before, "V1") {
 				t.Fatalf("View() before reload = %q, want containing V1", before)
-			}
-
-			if err := os.WriteFile(path, []byte("# V2\n"), 0o644); err != nil {
-				t.Fatal(err)
 			}
 
 			cmd := model.Init()
@@ -736,6 +843,11 @@ func TestRunHotReload(t *testing.T) {
 			go func() {
 				msgCh <- cmd()
 			}()
+
+			if err := os.WriteFile(path, []byte("# V2\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
 			var msg tea.Msg
 			select {
 			case msg = <-msgCh:
@@ -763,19 +875,48 @@ func TestRunHotReload(t *testing.T) {
 		env.assertSucceeds(t, []string{path})
 	})
 
-	t.Run("piped stdin passes no reload option", func(t *testing.T) {
+	t.Run("piped stdin snapshot does not start watcher", func(t *testing.T) {
 		t.Parallel()
 
 		stdin := &fakeStream{fd: stdinFd}
 		stdin.buf.WriteString("# Piped\n")
 		env := newPipedTestEnv(stdin, func() (string, error) { return t.TempDir(), nil })
 		env.assertSucceeds(t, nil)
-		if len(env.captured.opts) != 0 {
-			t.Errorf("runner opts = %d, want 0 for piped stdin snapshot", len(env.captured.opts))
+		if len(env.captured.opts) != 1 {
+			t.Fatalf("runner opts = %d, want 1 watcher option", len(env.captured.opts))
+		}
+		if got := env.captured.session.FilePath(); got != "" {
+			t.Errorf("FilePath() = %q, want empty snapshot", got)
+		}
+		model := tui.NewModel(env.captured.session, env.captured.opts...)
+		if cmd := model.Init(); cmd != nil {
+			t.Errorf("Init() = %v, want nil for piped stdin snapshot", cmd)
 		}
 		lines := strings.Join(env.captured.session.VisibleLines(), "\n")
 		if !strings.Contains(lines, "Piped") {
-			t.Errorf("VisibleLines = %q, want Piped", lines)
+			t.Errorf("VisibleLines() = %q, want Piped", lines)
+		}
+	})
+
+	t.Run("piped stdin snapshot to live file and back end-to-end", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		guidePath := writeFile(t, filepath.Join(dir, "docs", "guide.md"), "# Guide V1\n")
+		stdin := &guardedReader{r: strings.NewReader("# Snapshot\n\n[guide](docs/guide.md)\n")}
+		env := newPipedTestEnv(stdin, func() (string, error) { return dir, nil })
+		env.deps.RunSession = func(s *session.Session, _ io.Reader, _ io.Writer, opts ...tui.Option) error {
+			return runSnapshotLiveScenario(t, s, opts, guidePath)
+		}
+
+		if code := cli.Run(nil, env.deps); code != 0 {
+			t.Fatalf("Run() = %d, want 0; stderr=%q", code, env.stderr.String())
+		}
+		if stdin.afterEOF != 0 {
+			t.Errorf("stdin reads after EOF = %d, want 0", stdin.afterEOF)
+		}
+		if !stdin.done {
+			t.Error("stdin EOF not reached")
 		}
 	})
 }
@@ -933,7 +1074,7 @@ func TestRunHotReloadDisabledByPreference(t *testing.T) {
 
 			env.assertSucceeds(t, tt.args(path))
 			if len(env.captured.opts) != 0 {
-				t.Errorf("runner opts = %d, want 0 (no WithReloads)", len(env.captured.opts))
+				t.Errorf("runner opts = %d, want 0 (no watcher option)", len(env.captured.opts))
 			}
 		})
 	}
