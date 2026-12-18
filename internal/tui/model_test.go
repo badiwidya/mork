@@ -12,6 +12,43 @@ import (
 	"github.com/badiwidya/mdr/internal/tui"
 )
 
+func updateModel(t *testing.T, m tui.Model, msg tea.Msg) (tui.Model, tea.Cmd) {
+	t.Helper()
+
+	updated, cmd := m.Update(msg)
+	model, ok := updated.(tui.Model)
+	if !ok {
+		t.Fatalf("Update(%T) returned %T, want tui.Model", msg, updated)
+	}
+	return model, cmd
+}
+
+func updateNoCmd(t *testing.T, m tui.Model, msg tea.Msg) tui.Model {
+	t.Helper()
+
+	model, cmd := updateModel(t, m, msg)
+	if cmd != nil {
+		t.Fatalf("Update(%v) cmd = %v, want nil", msg, cmd)
+	}
+	return model
+}
+
+func keyMsg(r rune) tea.KeyPressMsg {
+	return tea.KeyPressMsg{Code: r, Text: string(r)}
+}
+
+func wantQuitCmd(t *testing.T, cmd tea.Cmd) {
+	t.Helper()
+
+	if cmd == nil {
+		t.Fatal("cmd = nil, want quit command")
+	}
+	msg := cmd()
+	if _, ok := msg.(tea.QuitMsg); !ok {
+		t.Fatalf("quit cmd() = %T, want tea.QuitMsg", msg)
+	}
+}
+
 func TestModelQuitKeys(t *testing.T) {
 	t.Parallel()
 
@@ -20,9 +57,9 @@ func TestModelQuitKeys(t *testing.T) {
 		msg     tea.KeyPressMsg
 		wantCmd bool
 	}{
-		{name: "q quits", msg: tea.KeyPressMsg{Code: 'q', Text: "q"}, wantCmd: true},
+		{name: "q quits", msg: keyMsg('q'), wantCmd: true},
 		{name: "ctrl+c quits", msg: tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl}, wantCmd: true},
-		{name: "a ignored", msg: tea.KeyPressMsg{Code: 'a', Text: "a"}, wantCmd: false},
+		{name: "a ignored", msg: keyMsg('a'), wantCmd: false},
 	}
 
 	for _, tt := range tests {
@@ -31,18 +68,12 @@ func TestModelQuitKeys(t *testing.T) {
 
 			s := session.New([]byte("hello\n"), 40, 10)
 			m := tui.NewModel(s)
-			_, cmd := m.Update(tt.msg)
-
 			if tt.wantCmd {
-				if cmd == nil {
-					t.Fatalf("after %q cmd = nil, want quit command", tt.msg.String())
-				}
-				if _, ok := cmd().(tea.QuitMsg); !ok {
-					t.Errorf("quit cmd() = %T, want tea.QuitMsg", cmd())
-				}
-			} else if cmd != nil {
-				t.Errorf("after %q cmd = non-nil, want nil", tt.msg.String())
+				_, cmd := updateModel(t, m, tt.msg)
+				wantQuitCmd(t, cmd)
+				return
 			}
+			updateNoCmd(t, m, tt.msg)
 		})
 	}
 }
@@ -56,14 +87,7 @@ func TestModelViewUsesAltScreen(t *testing.T) {
 		t.Fatalf("Init() = %v, want nil", cmd)
 	}
 
-	updated, cmd := m.Update(tea.WindowSizeMsg{Width: 40, Height: 4})
-	if cmd != nil {
-		t.Fatalf("WindowSizeMsg Update cmd = %v, want nil", cmd)
-	}
-	updatedModel, ok := updated.(tui.Model)
-	if !ok {
-		t.Fatalf("Update returned %T, want tui.Model", updated)
-	}
+	updatedModel := updateNoCmd(t, m, tea.WindowSizeMsg{Width: 40, Height: 4})
 
 	view := updatedModel.View()
 	if !view.AltScreen {
@@ -95,19 +119,19 @@ func TestModelViewAppliesSessionTheme(t *testing.T) {
 
 	tests := []struct {
 		name       string
-		setTheme   func(*session.Session)
+		theme      config.Theme
 		wantBG     string
 		wantStatus string
 	}{
 		{
 			name:       "light",
-			setTheme:   func(s *session.Session) { s.SetTheme(config.ThemeLight) },
+			theme:      config.ThemeLight,
 			wantBG:     "48;2;250;250;248",
 			wantStatus: "\x1b[48;2;226;230;236;38;2;36;41;47m",
 		},
 		{
 			name:       "dark",
-			setTheme:   func(s *session.Session) { s.SetTheme(config.ThemeDark) },
+			theme:      config.ThemeDark,
 			wantBG:     "48;2;24;26;31",
 			wantStatus: "\x1b[48;2;44;49;60;38;2;220;223;228m",
 		},
@@ -117,7 +141,7 @@ func TestModelViewAppliesSessionTheme(t *testing.T) {
 			t.Parallel()
 
 			s := session.New([]byte("hello\n"), 40, 5)
-			tt.setTheme(s)
+			s.SetTheme(tt.theme)
 			if strings.Contains(s.StatusLine(), "\x1b") {
 				t.Fatalf("StatusLine() = %q, want no escape", s.StatusLine())
 			}

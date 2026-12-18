@@ -26,13 +26,9 @@ func applyWatchResult(
 	if msg == nil {
 		t.Fatal("reload cmd() = nil, want reload message")
 	}
-	updated, next := m.Update(msg)
+	model, next := updateModel(t, m, msg)
 	if next == nil {
 		t.Fatal("Update(reload) cmd = nil, want next reload wait command")
-	}
-	model, ok := updated.(tui.Model)
-	if !ok {
-		t.Fatalf("Update returned %T, want tui.Model", updated)
 	}
 	return model, next
 }
@@ -112,13 +108,17 @@ func TestModelReload(t *testing.T) {
 		t.Parallel()
 
 		s := session.New([]byte("# V1\n"), 40, 10)
-		for name, model := range map[string]tui.Model{
-			"no option":        tui.NewModel(s),
-			"nil reloads chan": tui.NewModel(s, tui.WithReloads(nil)),
-		} {
-			t.Run(name, func(t *testing.T) {
+		tests := []struct {
+			name  string
+			model tui.Model
+		}{
+			{name: "no option", model: tui.NewModel(s)},
+			{name: "nil reloads chan", model: tui.NewModel(s, tui.WithReloads(nil))},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
 				t.Parallel()
-				if cmd := model.Init(); cmd != nil {
+				if cmd := tt.model.Init(); cmd != nil {
 					t.Errorf("Init() = %v, want nil", cmd)
 				}
 			})

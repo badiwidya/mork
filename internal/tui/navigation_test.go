@@ -2,7 +2,7 @@ package tui_test
 
 import (
 	"fmt"
-	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -12,7 +12,7 @@ import (
 	"github.com/badiwidya/mdr/internal/tui"
 )
 
-func navTUIDocContent(n int) []byte {
+func docContent(n int) []byte {
 	parts := make([]string, 0, n)
 	for i := 1; i <= n; i++ {
 		parts = append(parts, fmt.Sprintf("Line %02d", i))
@@ -20,7 +20,7 @@ func navTUIDocContent(n int) []byte {
 	return []byte(strings.Join(parts, "\n\n"))
 }
 
-func navTUIDisplayedLines(n int) []string {
+func displayedLines(n int) []string {
 	lines := make([]string, 0, 2*n-1)
 	for i := 1; i <= n; i++ {
 		if i > 1 {
@@ -31,39 +31,7 @@ func navTUIDisplayedLines(n int) []string {
 	return lines
 }
 
-func navTUIUpdate(t *testing.T, m tui.Model, msg tea.Msg) (tui.Model, tea.Cmd) {
-	t.Helper()
-	updated, cmd := m.Update(msg)
-	model, ok := updated.(tui.Model)
-	if !ok {
-		t.Fatalf("Update returned %T, want tui.Model", updated)
-	}
-	return model, cmd
-}
-
-func navTUIKey(r rune) tea.KeyPressMsg {
-	return tea.KeyPressMsg{Code: r, Text: string(r)}
-}
-
-func navTUIWantNoQuit(t *testing.T, cmd tea.Cmd) {
-	t.Helper()
-	if cmd != nil {
-		t.Fatalf("cmd = %v, want nil", cmd)
-	}
-}
-
-func navTUIWantQuit(t *testing.T, cmd tea.Cmd) {
-	t.Helper()
-	if cmd == nil {
-		t.Fatal("cmd = nil, want quit command")
-	}
-	msg := cmd()
-	if _, ok := msg.(tea.QuitMsg); !ok {
-		t.Fatalf("quit cmd() = %T, want tea.QuitMsg", msg)
-	}
-}
-
-func navTUIViewLines(t *testing.T, m tui.Model, wantRows int) []string {
+func viewLines(t *testing.T, m tui.Model, wantRows int) []string {
 	t.Helper()
 	view := m.View()
 	if !view.AltScreen {
@@ -79,7 +47,7 @@ func navTUIViewLines(t *testing.T, m tui.Model, wantRows int) []string {
 func TestModelNavigationKeys(t *testing.T) {
 	t.Parallel()
 
-	s := session.New(navTUIDocContent(13), 40, 6)
+	s := session.New(docContent(13), 40, 6)
 	m := tui.NewModel(s)
 
 	steps := []struct {
@@ -87,23 +55,21 @@ func TestModelNavigationKeys(t *testing.T) {
 		msg    tea.KeyPressMsg
 		offset int
 	}{
-		{name: "j down", msg: navTUIKey('j'), offset: 1},
-		{name: "k up", msg: navTUIKey('k'), offset: 0},
+		{name: "j down", msg: keyMsg('j'), offset: 1},
+		{name: "k up", msg: keyMsg('k'), offset: 0},
 		{name: "ctrl+d half down", msg: tea.KeyPressMsg{Code: 'd', Mod: tea.ModCtrl}, offset: 2},
 		{name: "ctrl+u half up", msg: tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl}, offset: 0},
-		{name: "f page down", msg: navTUIKey('f'), offset: 5},
-		{name: "b page up", msg: navTUIKey('b'), offset: 0},
+		{name: "f page down", msg: keyMsg('f'), offset: 5},
+		{name: "b page up", msg: keyMsg('b'), offset: 0},
 		{name: "ctrl+f page down", msg: tea.KeyPressMsg{Code: 'f', Mod: tea.ModCtrl}, offset: 5},
 		{name: "ctrl+b page up", msg: tea.KeyPressMsg{Code: 'b', Mod: tea.ModCtrl}, offset: 0},
 	}
 	for _, step := range steps {
-		var cmd tea.Cmd
-		m, cmd = navTUIUpdate(t, m, step.msg)
-		navTUIWantNoQuit(t, cmd)
+		m = updateNoCmd(t, m, step.msg)
 
-		lines := navTUIViewLines(t, m, 6)
-		want := navTUIDisplayedLines(13)[step.offset : step.offset+5]
-		if !reflect.DeepEqual(lines[:5], want) {
+		lines := viewLines(t, m, 6)
+		want := displayedLines(13)[step.offset : step.offset+5]
+		if !slices.Equal(lines[:5], want) {
 			t.Errorf("after %s viewport = %q, want %q", step.name, lines[:5], want)
 		}
 		if !strings.HasPrefix(lines[5], "\x1b[7m") || !strings.HasSuffix(lines[5], "\x1b[0m") {
@@ -126,14 +92,13 @@ func TestModelShiftGJumpsToBottom(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			s := session.New(navTUIDocContent(11), 40, 6)
+			s := session.New(docContent(11), 40, 6)
 			m := tui.NewModel(s)
-			updated, cmd := navTUIUpdate(t, m, tt.msg)
-			navTUIWantNoQuit(t, cmd)
+			updated := updateNoCmd(t, m, tt.msg)
 
-			lines := navTUIViewLines(t, updated, 6)
-			want := navTUIDisplayedLines(11)[16:21]
-			if !reflect.DeepEqual(lines[:5], want) {
+			lines := viewLines(t, updated, 6)
+			want := displayedLines(11)[16:21]
+			if !slices.Equal(lines[:5], want) {
 				t.Errorf("viewport = %q, want last page %q", lines[:5], want)
 			}
 			if !strings.Contains(lines[5], "Bot") {
@@ -146,27 +111,23 @@ func TestModelShiftGJumpsToBottom(t *testing.T) {
 func TestModelGGJumpsToTop(t *testing.T) {
 	t.Parallel()
 
-	s := session.New(navTUIDocContent(11), 40, 6)
+	s := session.New(docContent(11), 40, 6)
 	m := tui.NewModel(s)
 
-	var cmd tea.Cmd
-	m, cmd = navTUIUpdate(t, m, navTUIKey('G'))
-	navTUIWantNoQuit(t, cmd)
+	m = updateNoCmd(t, m, keyMsg('G'))
 
-	m, cmd = navTUIUpdate(t, m, navTUIKey('g'))
-	navTUIWantNoQuit(t, cmd)
-	lines := navTUIViewLines(t, m, 6)
-	if want := navTUIDisplayedLines(11)[16:21]; !reflect.DeepEqual(lines[:5], want) {
+	m = updateNoCmd(t, m, keyMsg('g'))
+	lines := viewLines(t, m, 6)
+	if want := displayedLines(11)[16:21]; !slices.Equal(lines[:5], want) {
 		t.Errorf("after first g viewport = %q, want still last page %q", lines[:5], want)
 	}
 	if !strings.Contains(lines[5], "Bot") {
 		t.Errorf("after first g status row = %q, want containing Bot", lines[5])
 	}
 
-	m, cmd = navTUIUpdate(t, m, navTUIKey('g'))
-	navTUIWantNoQuit(t, cmd)
-	lines = navTUIViewLines(t, m, 6)
-	if want := navTUIDisplayedLines(11)[:5]; !reflect.DeepEqual(lines[:5], want) {
+	m = updateNoCmd(t, m, keyMsg('g'))
+	lines = viewLines(t, m, 6)
+	if want := displayedLines(11)[:5]; !slices.Equal(lines[:5], want) {
 		t.Errorf("after gg viewport = %q, want first page %q", lines[:5], want)
 	}
 	if !strings.Contains(lines[5], "Top") {
@@ -181,10 +142,9 @@ func TestModelViewPinsStatusBarToBottom(t *testing.T) {
 	s.SetDocumentName("note.md")
 	m := tui.NewModel(s)
 
-	updated, cmd := navTUIUpdate(t, m, tea.WindowSizeMsg{Width: 30, Height: 5})
-	navTUIWantNoQuit(t, cmd)
+	updated := updateNoCmd(t, m, tea.WindowSizeMsg{Width: 30, Height: 5})
 
-	lines := navTUIViewLines(t, updated, 5)
+	lines := viewLines(t, updated, 5)
 	if lines[0] != "Hello" {
 		t.Errorf("lines[0] = %q, want Hello", lines[0])
 	}
@@ -209,45 +169,40 @@ func TestModelHelpDismissVsQuit(t *testing.T) {
 		name    string
 		dismiss tea.KeyPressMsg
 	}{
-		{name: "q dismisses help", dismiss: navTUIKey('q')},
+		{name: "q dismisses help", dismiss: keyMsg('q')},
 		{name: "esc dismisses help", dismiss: tea.KeyPressMsg{Code: tea.KeyEscape}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			s := session.New(navTUIDocContent(11), 60, 10)
+			s := session.New(docContent(11), 60, 10)
 			m := tui.NewModel(s)
 
-			var cmd tea.Cmd
-			m, cmd = navTUIUpdate(t, m, navTUIKey('?'))
-			navTUIWantNoQuit(t, cmd)
+			m = updateNoCmd(t, m, keyMsg('?'))
 			if !strings.Contains(m.View().Content, "Keyboard Shortcuts") {
 				t.Fatalf("after ? View().Content = %q, want help overlay", m.View().Content)
 			}
 
-			m, cmd = navTUIUpdate(t, m, tt.dismiss)
-			navTUIWantNoQuit(t, cmd)
+			m = updateNoCmd(t, m, tt.dismiss)
 			if strings.Contains(m.View().Content, "Keyboard Shortcuts") {
 				t.Fatalf("after dismiss View().Content = %q, want help closed", m.View().Content)
 			}
 
-			_, cmd = navTUIUpdate(t, m, navTUIKey('q'))
-			navTUIWantQuit(t, cmd)
+			_, cmd := updateModel(t, m, keyMsg('q'))
+			wantQuitCmd(t, cmd)
 		})
 	}
 
 	t.Run("ctrl+c quits even while help open", func(t *testing.T) {
 		t.Parallel()
 
-		s := session.New(navTUIDocContent(11), 60, 10)
+		s := session.New(docContent(11), 60, 10)
 		m := tui.NewModel(s)
 
-		var cmd tea.Cmd
-		m, cmd = navTUIUpdate(t, m, navTUIKey('?'))
-		navTUIWantNoQuit(t, cmd)
+		m = updateNoCmd(t, m, keyMsg('?'))
 
-		_, cmd = navTUIUpdate(t, m, tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
-		navTUIWantQuit(t, cmd)
+		_, cmd := updateModel(t, m, tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
+		wantQuitCmd(t, cmd)
 	})
 }

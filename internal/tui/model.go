@@ -84,13 +84,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) View() tea.View {
+	view := tea.NewView("")
+	view.AltScreen = true
+	view.MouseMode = tea.MouseModeCellMotion
+
 	vh := m.session.ViewportHeight()
 	status := m.session.StatusLine()
 	if vh == 0 && status == "" {
-		v := tea.NewView("")
-		v.AltScreen = true
-		v.MouseMode = tea.MouseModeCellMotion
-		return v
+		return view
 	}
 
 	rows := make([]string, 0, vh+1)
@@ -104,10 +105,8 @@ func (m Model) View() tea.View {
 		rows = append(rows, open+status+reset)
 	}
 
-	v := tea.NewView(strings.Join(rows, "\n"))
-	v.AltScreen = true
-	v.MouseMode = tea.MouseModeCellMotion
-	return v
+	view.Content = strings.Join(rows, "\n")
+	return view
 }
 
 func Run(s *session.Session, input io.Reader, output io.Writer, opts ...Option) error {

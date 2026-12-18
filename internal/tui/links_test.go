@@ -26,20 +26,6 @@ func mouseLinkModel(t *testing.T) tui.Model {
 	return tui.NewModel(s)
 }
 
-func mouseClick(t *testing.T, m tui.Model, msg tea.MouseClickMsg) tui.Model {
-	t.Helper()
-
-	updated, cmd := m.Update(msg)
-	if cmd != nil {
-		t.Fatalf("Update(%v) cmd = %v, want nil", msg, cmd)
-	}
-	updatedModel, ok := updated.(tui.Model)
-	if !ok {
-		t.Fatalf("Update returned %T, want tui.Model", updated)
-	}
-	return updatedModel
-}
-
 func TestModelMouseModeCellMotion(t *testing.T) {
 	t.Parallel()
 
@@ -68,7 +54,7 @@ func TestModelMouseLeftClickOpensLinkedFile(t *testing.T) {
 	t.Parallel()
 
 	m := mouseLinkModel(t)
-	updatedModel := mouseClick(t, m, tea.MouseClickMsg{X: 0, Y: 0, Button: tea.MouseLeft})
+	updatedModel := updateNoCmd(t, m, tea.MouseClickMsg{X: 0, Y: 0, Button: tea.MouseLeft})
 	if content := updatedModel.View().Content; !strings.Contains(content, "LinkedTarget") {
 		t.Errorf("View().Content = %q, want containing LinkedTarget", content)
 	}
@@ -78,19 +64,17 @@ func TestModelBackForwardKeys(t *testing.T) {
 	t.Parallel()
 
 	m := mouseLinkModel(t)
-	m = mouseClick(t, m, tea.MouseClickMsg{X: 0, Y: 0, Button: tea.MouseLeft})
+	m = updateNoCmd(t, m, tea.MouseClickMsg{X: 0, Y: 0, Button: tea.MouseLeft})
 	if content := m.View().Content; !strings.Contains(content, "LinkedTarget") {
 		t.Fatalf("after click View().Content = %q, want containing LinkedTarget", content)
 	}
 
-	updated, cmd := navTUIUpdate(t, m, navTUIKey('h'))
-	navTUIWantNoQuit(t, cmd)
+	updated := updateNoCmd(t, m, keyMsg('h'))
 	if content := updated.View().Content; !strings.Contains(content, "link") || strings.Contains(content, "LinkedTarget") {
 		t.Errorf("after h View().Content = %q, want the original link preview", content)
 	}
 
-	updated, cmd = navTUIUpdate(t, updated, navTUIKey('l'))
-	navTUIWantNoQuit(t, cmd)
+	updated = updateNoCmd(t, updated, keyMsg('l'))
 	if content := updated.View().Content; !strings.Contains(content, "LinkedTarget") {
 		t.Errorf("after l View().Content = %q, want containing LinkedTarget", content)
 	}
@@ -100,7 +84,7 @@ func TestModelMouseRightClickDoesNotNavigate(t *testing.T) {
 	t.Parallel()
 
 	m := mouseLinkModel(t)
-	updatedModel := mouseClick(t, m, tea.MouseClickMsg{X: 0, Y: 0, Button: tea.MouseRight})
+	updatedModel := updateNoCmd(t, m, tea.MouseClickMsg{X: 0, Y: 0, Button: tea.MouseRight})
 	content := updatedModel.View().Content
 	if strings.Contains(content, "LinkedTarget") {
 		t.Errorf("View().Content = %q, want not containing LinkedTarget", content)
