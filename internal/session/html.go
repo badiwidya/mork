@@ -211,7 +211,7 @@ func isWhitespaceSpan(span inlineSpan) bool {
 		span.text != "" && strings.TrimSpace(span.text) == ""
 }
 
-func (e *blockExtractor) extractHTMLBlock(n *ast.HTMLBlock, quoteDepth int) {
+func (e *blockExtractor) extractHTMLBlock(n *ast.HTMLBlock) {
 	var buf bytes.Buffer
 	lines := n.Lines()
 	for i := range lines.Len() {
@@ -225,10 +225,9 @@ func (e *blockExtractor) extractHTMLBlock(n *ast.HTMLBlock, quoteDepth int) {
 	flush := func() {
 		spans = trimHTMLSpans(spans)
 		if len(spans) > 0 {
-			e.blocks = append(e.blocks, block{
-				kind:       blockParagraph,
-				quoteDepth: quoteDepth,
-				spans:      spans,
+			e.addBlock(block{
+				kind:  blockParagraph,
+				spans: spans,
 			})
 			spans = nil
 		}

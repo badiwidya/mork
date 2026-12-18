@@ -42,20 +42,18 @@ type codeFrame struct {
 	contW     int
 }
 
-func (e *blockExtractor) extractFencedCodeBlock(n *ast.FencedCodeBlock, quoteDepth int) {
+func (e *blockExtractor) extractFencedCodeBlock(n *ast.FencedCodeBlock) {
 	lang := strings.TrimSpace(sanitize.Diagnostic(string(n.Language(e.src))))
-	e.blocks = append(e.blocks, block{
-		kind:       blockCode,
-		quoteDepth: quoteDepth,
-		code:       &codeData{language: lang, lines: e.segmentLines(n.Lines())},
+	e.addBlock(block{
+		kind: blockCode,
+		code: &codeData{language: lang, lines: e.segmentLines(n.Lines())},
 	})
 }
 
-func (e *blockExtractor) extractIndentedCodeBlock(n *ast.CodeBlock, quoteDepth int) {
-	e.blocks = append(e.blocks, block{
-		kind:       blockCode,
-		quoteDepth: quoteDepth,
-		code:       &codeData{lines: e.segmentLines(n.Lines())},
+func (e *blockExtractor) extractIndentedCodeBlock(n *ast.CodeBlock) {
+	e.addBlock(block{
+		kind: blockCode,
+		code: &codeData{lines: e.segmentLines(n.Lines())},
 	})
 }
 

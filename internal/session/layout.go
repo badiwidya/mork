@@ -137,22 +137,25 @@ func buildLayout(doc document, width, maxWidth int, theme config.Theme) layout {
 }
 
 func layoutBlock(b block, width int, pal palette) []laidLine {
-	// Clamp quote depth so availWidth is always >= 1 for width >= 1.
-	effDepth := min(b.quoteDepth, (width-1)/2)
-	afterQuote := width - effDepth*2
-	quotePfx := strings.Repeat(pal.quotePrefix(), effDepth)
+	quotePfx, barWidth := layoutQuoteBars(b.quoteBars, (width-1)/2, pal)
+	afterQuote := width - barWidth
 
 	availWidth := afterQuote
 	firstPrefix := quotePfx
 	contPrefix := quotePfx
-	totalPrefixW := effDepth * 2
+	totalPrefixW := barWidth
 	// Drop the list prefix when it would leave no room for text, so
 	// availWidth stays >= 1 in narrow panes.
 	if b.listPrefixW > 0 && b.listPrefixW < afterQuote {
 		availWidth = afterQuote - b.listPrefixW
 		firstPrefix = quotePfx + renderPrefixParts(b.listPrefix, pal)
 		contPrefix = quotePfx + b.listContPrefix
-		totalPrefixW = effDepth*2 + b.listPrefixW
+		totalPrefixW += b.listPrefixW
+	} else if label := b.footnoteLabel(); label != "" {
+		marker := wrapStyledRawLine(label, afterQuote, pal.sgr(pal.footnoteParam), pal)
+		b.listPrefixW = 0
+		lines := prefixLaidLines(quotePfx, quotePfx, barWidth, marker)
+		return append(lines, layoutBlock(b, width, pal)...)
 	}
 
 	switch b.kind {
@@ -166,6 +169,11 @@ func layoutBlock(b block, width int, pal palette) []laidLine {
 			// Keep the marker visible for empty items (e.g. a bare task box).
 			wrapped = []laidLine{{text: "", textOffset: 0}}
 		}
+		return prefixLaidLines(firstPrefix, contPrefix, totalPrefixW, wrapped)
+	case blockAlertHeader:
+		kind := b.quoteBars.kind
+		sgr := pal.sgr("1", pal.alertParam(kind))
+		wrapped := wrapStyledRawLine(kind.title(), availWidth, sgr, pal)
 		return prefixLaidLines(firstPrefix, contPrefix, totalPrefixW, wrapped)
 	case blockSeparator:
 		rule := pal.apply(pal.sgr(pal.ruleParam), strings.Repeat("─", availWidth))
@@ -185,6 +193,46 @@ func layoutBlock(b block, width int, pal palette) []laidLine {
 	default:
 		return nil
 	}
+}
+
+func layoutQuoteBars(inner *quoteBar, limit int, pal palette) (string, int) {
+	// Reserve space for alerts first, favoring the innermost ones if space runs out.
+	alerts := 0
+	for bar := inner; bar != nil && alerts < limit; bar = bar.outer {
+		if bar.kind != alertNone {
+			alerts++
+		}
+	}
+	quotes := limit - alerts
+
+	var prefixes []string
+	for bar := inner; bar != nil && len(prefixes) < limit; bar = bar.outer {
+		switch {
+		case bar.kind == alertNone && quotes > 0:
+			prefixes = append(prefixes, pal.quotePrefix())
+			quotes--
+		case bar.kind != alertNone && alerts > 0:
+			prefixes = append(prefixes, pal.alertPrefix(bar.kind))
+			alerts--
+		}
+	}
+	slices.Reverse(prefixes)
+	return strings.Join(prefixes, ""), len(prefixes) * 2
+}
+
+func (b block) footnoteLabel() string {
+	if b.listPrefixW > 0 && len(b.listPrefix) > 0 && b.listPrefix[0].kind == prefixFootnoteMarker {
+		return strings.TrimSpace(b.listPrefix[0].text)
+	}
+	return ""
+}
+
+func wrapStyledRawLine(line string, width int, sgr string, pal palette) []laidLine {
+	wrapped := wrapRawLine(line, width, 0)
+	for i := range wrapped {
+		wrapped[i].text = pal.apply(sgr, wrapped[i].text)
+	}
+	return wrapped
 }
 
 func prefixForLine(firstPrefix, contPrefix string, first bool) string {

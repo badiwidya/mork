@@ -16,6 +16,7 @@ const (
 	styleStrike
 	styleCode
 	styleLink
+	styleFootnote
 )
 
 const (
@@ -33,6 +34,8 @@ type palette struct {
 	taskChecked       string
 	codeParam         string
 	linkParam         string
+	footnoteParam     string
+	alertParams       [alertCaution + 1]string
 	codeBgParam       string
 	codeKeywordParam  string
 	codeStringParam   string
@@ -49,15 +52,23 @@ func paletteForTheme(t config.Theme) palette {
 	switch t {
 	case config.ThemeLight:
 		return palette{
-			bgParam:           "48;2;250;250;248",
-			fgParam:           "38;2;36;41;47",
-			quoteBarParam:     "38;2;110;119;129",
-			ruleParam:         "38;2;175;184;193",
-			listMarkerParam:   "38;2;87;96;106",
-			taskUnchecked:     "38;2;110;119;129",
-			taskChecked:       "38;2;26;127;55",
-			codeParam:         "38;2;149;56;0",
-			linkParam:         "38;2;9;105;218",
+			bgParam:         "48;2;250;250;248",
+			fgParam:         "38;2;36;41;47",
+			quoteBarParam:   "38;2;110;119;129",
+			ruleParam:       "38;2;175;184;193",
+			listMarkerParam: "38;2;87;96;106",
+			taskUnchecked:   "38;2;110;119;129",
+			taskChecked:     "38;2;26;127;55",
+			codeParam:       "38;2;149;56;0",
+			linkParam:       "38;2;9;105;218",
+			footnoteParam:   "38;2;87;96;106",
+			alertParams: [alertCaution + 1]string{
+				alertNote:      "38;2;9;105;218",
+				alertTip:       "38;2;26;127;55",
+				alertImportant: "38;2;130;80;223",
+				alertWarning:   "38;2;154;103;0",
+				alertCaution:   "38;2;207;34;46",
+			},
 			codeBgParam:       "48;2;240;242;245",
 			codeKeywordParam:  "38;2;130;80;223",
 			codeStringParam:   "38;2;26;127;55",
@@ -78,15 +89,23 @@ func paletteForTheme(t config.Theme) palette {
 		}
 	case config.ThemeDark:
 		return palette{
-			bgParam:           "48;2;24;26;31",
-			fgParam:           "38;2;220;223;228",
-			quoteBarParam:     "38;2;127;132;142",
-			ruleParam:         "38;2;75;82;99",
-			listMarkerParam:   "38;2;157;165;180",
-			taskUnchecked:     "38;2;127;132;142",
-			taskChecked:       "38;2;152;195;121",
-			codeParam:         "38;2;229;192;123",
-			linkParam:         "38;2;97;175;239",
+			bgParam:         "48;2;24;26;31",
+			fgParam:         "38;2;220;223;228",
+			quoteBarParam:   "38;2;127;132;142",
+			ruleParam:       "38;2;75;82;99",
+			listMarkerParam: "38;2;157;165;180",
+			taskUnchecked:   "38;2;127;132;142",
+			taskChecked:     "38;2;152;195;121",
+			codeParam:       "38;2;229;192;123",
+			linkParam:       "38;2;97;175;239",
+			footnoteParam:   "38;2;157;165;180",
+			alertParams: [alertCaution + 1]string{
+				alertNote:      "38;2;97;175;239",
+				alertTip:       "38;2;152;195;121",
+				alertImportant: "38;2;198;120;221",
+				alertWarning:   "38;2;229;192;123",
+				alertCaution:   "38;2;224;108;117",
+			},
 			codeBgParam:       "48;2;33;37;43",
 			codeKeywordParam:  "38;2;198;120;221",
 			codeStringParam:   "38;2;152;195;121",
@@ -107,13 +126,21 @@ func paletteForTheme(t config.Theme) palette {
 		}
 	default:
 		return palette{
-			quoteBarParam:     "2",
-			ruleParam:         "2",
-			listMarkerParam:   "2",
-			taskUnchecked:     "2",
-			taskChecked:       "32",
-			codeParam:         "33",
-			linkParam:         "36",
+			quoteBarParam:   "2",
+			ruleParam:       "2",
+			listMarkerParam: "2",
+			taskUnchecked:   "2",
+			taskChecked:     "32",
+			codeParam:       "33",
+			linkParam:       "36",
+			footnoteParam:   "2",
+			alertParams: [alertCaution + 1]string{
+				alertNote:      "34",
+				alertTip:       "32",
+				alertImportant: "35",
+				alertWarning:   "33",
+				alertCaution:   "31",
+			},
 			codeKeywordParam:  "35",
 			codeStringParam:   "32",
 			codeCommentParam:  "2",
@@ -213,6 +240,17 @@ func (p palette) quotePrefix() string {
 	return p.apply(p.sgr(p.quoteBarParam), "│ ")
 }
 
+func (p palette) alertParam(kind alertKind) string {
+	if kind > alertCaution {
+		return ""
+	}
+	return p.alertParams[kind]
+}
+
+func (p palette) alertPrefix(kind alertKind) string {
+	return p.apply(p.sgr(p.alertParam(kind)), "│ ")
+}
+
 func (p palette) padSurfaceLine(line string, visualWidth, fullWidth int) string {
 	if !p.hasSurface() {
 		return line
@@ -258,6 +296,10 @@ func (p palette) spanSGR(headingLevel int, st inlineStyle, hasDest bool) string 
 	if st&styleLink != 0 || hasDest {
 		params = addSGRParam(params, "4")
 		params = addSGRParam(params, p.linkParam)
+		hasFG = true
+	}
+	if st&styleFootnote != 0 && !hasFG {
+		params = addSGRParam(params, p.footnoteParam)
 		hasFG = true
 	}
 	if p.hasSurface() && !hasFG {

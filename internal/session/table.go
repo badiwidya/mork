@@ -25,7 +25,7 @@ type tableData struct {
 
 const minReadableColWidth = 6
 
-func (e *blockExtractor) extractTable(n *extast.Table, quoteDepth int) {
+func (e *blockExtractor) extractTable(n *extast.Table) {
 	t := &tableData{alignments: mapTableAlignments(n.Alignments)}
 	for child := n.FirstChild(); child != nil; child = child.NextSibling() {
 		switch row := child.(type) {
@@ -43,7 +43,7 @@ func (e *blockExtractor) extractTable(n *extast.Table, quoteDepth int) {
 		return
 	}
 	t.normalize(colCount)
-	e.blocks = append(e.blocks, block{kind: blockTable, quoteDepth: quoteDepth, table: t})
+	e.addBlock(block{kind: blockTable, table: t})
 }
 
 func mapTableAlignments(alignments []extast.Alignment) []tableAlign {

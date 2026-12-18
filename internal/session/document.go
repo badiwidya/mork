@@ -28,6 +28,7 @@ const (
 	blockRaw
 	blockTable
 	blockCode
+	blockAlertHeader
 )
 
 type inlineSpan struct {
@@ -43,7 +44,7 @@ type block struct {
 	kind           blockKind
 	headingID      string
 	level          int
-	quoteDepth     int
+	quoteBars      *quoteBar
 	listPrefix     []prefixPart
 	listContPrefix string
 	listPrefixW    int
@@ -61,6 +62,7 @@ const (
 	prefixListMarker
 	prefixTaskUnchecked
 	prefixTaskChecked
+	prefixFootnoteMarker
 )
 
 type prefixPart struct {
@@ -105,11 +107,14 @@ var markdownParser = goldmark.New(
 		extension.Linkify,
 		extension.TaskList,
 		extension.Table,
+		extension.Footnote,
+		mathSourceExtension{},
 	),
 )
 
 func parseDocument(content []byte) document {
 	clean := sanitize.Text(string(content))
+	clean = stripYAMLFrontMatter(clean)
 	if strings.TrimSpace(clean) == "" {
 		return document{}
 	}
@@ -117,62 +122,70 @@ func parseDocument(content []byte) document {
 	root := markdownParser.Parser().Parse(text.NewReader(src))
 
 	extractor := &blockExtractor{src: src, headingCounts: map[string]int{}}
-	extractor.extractBlocks(root, 0)
+	extractor.extractBlocks(root)
 	return document{blocks: extractor.blocks}
 }
 
 type blockExtractor struct {
 	src           []byte
 	blocks        []block
+	quoteBars     *quoteBar
 	headingCounts map[string]int
 }
 
-func (e *blockExtractor) extractBlocks(parent ast.Node, quoteDepth int) {
+func (e *blockExtractor) addBlock(b block) {
+	b.quoteBars = e.quoteBars
+	e.blocks = append(e.blocks, b)
+}
+
+func (e *blockExtractor) extractBlocks(parent ast.Node) {
 	for child := parent.FirstChild(); child != nil; child = child.NextSibling() {
-		e.extractBlock(child, quoteDepth)
+		e.extractBlock(child)
 	}
 }
 
-func (e *blockExtractor) extractBlock(child ast.Node, quoteDepth int) {
+func (e *blockExtractor) extractBlock(child ast.Node) {
 	switch n := child.(type) {
 	case *ast.Heading:
 		spans := extractInlines(n, e.src)
-		e.blocks = append(e.blocks, block{
-			kind:       blockHeading,
-			headingID:  e.headingID(spans),
-			level:      min(6, max(1, n.Level)),
-			quoteDepth: quoteDepth,
-			spans:      spans,
+		e.addBlock(block{
+			kind:      blockHeading,
+			headingID: e.headingID(spans),
+			level:     min(6, max(1, n.Level)),
+			spans:     spans,
 		})
 	case *ast.Paragraph, *ast.TextBlock:
-		e.blocks = append(e.blocks, block{
-			kind:       blockParagraph,
-			quoteDepth: quoteDepth,
-			spans:      extractInlines(child, e.src),
+		e.addBlock(block{
+			kind:  blockParagraph,
+			spans: extractInlines(child, e.src),
 		})
 	case *ast.List:
-		e.extractList(n, listContext{quoteDepth: quoteDepth})
+		e.extractList(n, listContext{})
 	case *ast.Blockquote:
-		e.extractBlocks(n, quoteDepth+1)
+		e.extractBlockquote(n)
 	case *ast.ThematicBreak:
-		e.blocks = append(e.blocks, block{kind: blockSeparator, quoteDepth: quoteDepth})
+		e.addBlock(block{kind: blockSeparator})
+	case *extast.FootnoteList:
+		e.extractFootnoteList(n)
+	case *extast.FootnoteBacklink:
+	case *mathBlock:
+		e.appendRawBlock(e.segmentLines(n.Lines()))
 	case *extast.Table:
-		e.extractTable(n, quoteDepth)
+		e.extractTable(n)
 	case *ast.FencedCodeBlock:
-		e.extractFencedCodeBlock(n, quoteDepth)
+		e.extractFencedCodeBlock(n)
 	case *ast.CodeBlock:
-		e.extractIndentedCodeBlock(n, quoteDepth)
+		e.extractIndentedCodeBlock(n)
 	case *ast.HTMLBlock:
-		e.extractHTMLBlock(n, quoteDepth)
+		e.extractHTMLBlock(n)
 	case *ast.LinkReferenceDefinition:
 		// Hidden destination definitions are not prose.
 	default:
-		e.extractUnknownBlock(child, quoteDepth)
+		e.extractUnknownBlock(child)
 	}
 }
 
 type listContext struct {
-	quoteDepth  int
 	indent      int
 	tightParent bool
 }
@@ -287,32 +300,32 @@ func (e *blockExtractor) extractListItem(list *ast.List, item *ast.ListItem, idx
 	for child := item.FirstChild(); child != nil; child = child.NextSibling() {
 		if nested, ok := child.(*ast.List); ok {
 			if emitted == 0 {
-				e.appendMarkerOnlyBlock(layout, ctx.quoteDepth)
+				e.appendMarkerOnlyBlock(layout)
 				emitted++
 			}
 			before := len(e.blocks)
-			e.extractList(nested, listContext{quoteDepth: ctx.quoteDepth, indent: layout.childIndent, tightParent: list.IsTight})
+			e.extractList(nested, listContext{indent: layout.childIndent, tightParent: list.IsTight})
 			emitted += len(e.blocks) - before
 			continue
 		}
 		before := len(e.blocks)
-		e.extractBlock(child, ctx.quoteDepth)
+		e.extractBlock(child)
 		for ; before < len(e.blocks); before++ {
 			layout.apply(&e.blocks[before], emitted == 0)
 			emitted++
 		}
 	}
 	if emitted == 0 {
-		e.appendMarkerOnlyBlock(layout, ctx.quoteDepth)
+		e.appendMarkerOnlyBlock(layout)
 	}
 }
 
 // appendMarkerOnlyBlock emits a block whose only rendered content is the item
 // marker, for empty items and items whose first child is a nested list.
-func (e *blockExtractor) appendMarkerOnlyBlock(layout listItemLayout, quoteDepth int) {
-	b := block{kind: blockRaw, quoteDepth: quoteDepth, rawLines: []string{""}}
+func (e *blockExtractor) appendMarkerOnlyBlock(layout listItemLayout) {
+	b := block{kind: blockRaw, rawLines: []string{""}}
 	layout.apply(&b, true)
-	e.blocks = append(e.blocks, b)
+	e.addBlock(b)
 }
 
 func listTaskBox(item *ast.ListItem) (prefixPart, int) {
@@ -347,6 +360,8 @@ func renderPrefixParts(parts []prefixPart, pal palette) string {
 		case prefixTaskChecked:
 			b.WriteString(pal.apply(pal.sgr(pal.taskChecked), part.text))
 			b.WriteString(" ")
+		case prefixFootnoteMarker:
+			b.WriteString(pal.apply(pal.sgr(pal.footnoteParam), part.text))
 		default:
 			b.WriteString(part.text)
 		}
@@ -354,16 +369,16 @@ func renderPrefixParts(parts []prefixPart, pal palette) string {
 	return b.String()
 }
 
-func (e *blockExtractor) extractUnknownBlock(child ast.Node, quoteDepth int) {
+func (e *blockExtractor) extractUnknownBlock(child ast.Node) {
 	if lines := child.Lines(); lines != nil && lines.Len() > 0 {
-		e.appendRawBlock(quoteDepth, e.segmentLines(lines))
+		e.appendRawBlock(e.segmentLines(lines))
 		return
 	}
-	e.extractBlocks(child, quoteDepth)
+	e.extractBlocks(child)
 }
 
-func (e *blockExtractor) appendRawBlock(quoteDepth int, lines []string) {
-	e.blocks = append(e.blocks, block{kind: blockRaw, quoteDepth: quoteDepth, rawLines: lines})
+func (e *blockExtractor) appendRawBlock(lines []string) {
+	e.addBlock(block{kind: blockRaw, rawLines: lines})
 }
 
 func (e *blockExtractor) segmentLines(segs *text.Segments) []string {
@@ -424,6 +439,9 @@ func (e *inlineExtractor) appendInline(child ast.Node, st inlineStyle, dest stri
 		e.appendImage(n, st, dest)
 	case *ast.AutoLink:
 		e.appendAutoLink(n, st)
+	case *extast.FootnoteLink:
+		e.appendSpan(fmt.Sprintf("[%d]", n.Index), st|styleFootnote, dest)
+	case *extast.FootnoteBacklink:
 	case *extast.TaskCheckBox:
 		// Rendered once as part of the list item marker, not inline prose.
 	default:
@@ -447,7 +465,21 @@ func (e *inlineExtractor) appendText(n *ast.Text, st inlineStyle, dest string) {
 }
 
 func (e *inlineExtractor) appendString(n *ast.String, st inlineStyle, dest string) {
-	e.appendSpan(decodeInlineBytes(n.Value, n.IsCode() || n.IsRaw()), st, dest)
+	value := decodeInlineBytes(n.Value, n.IsCode() || n.IsRaw())
+	if !n.IsRaw() || !strings.Contains(value, "\n") {
+		e.appendSpan(value, st, dest)
+		return
+	}
+
+	for {
+		line, rest, more := strings.Cut(value, "\n")
+		e.appendSpan(line, st, dest)
+		if !more {
+			return
+		}
+		e.spans = append(e.spans, inlineSpan{hardBreak: true})
+		value = rest
+	}
 }
 
 func (e *inlineExtractor) appendCodeSpan(n *ast.CodeSpan, st inlineStyle, dest string) {
