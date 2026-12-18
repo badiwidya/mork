@@ -275,7 +275,7 @@ func (s *Session) Reload(content []byte) {
 	s.hasAnchor = false
 	s.clampOffset()
 	if len(s.visits) > 0 {
-		s.visits[s.visitIndex] = s.snapshotVisit()
+		s.saveCurrentVisit()
 	}
 }
 
@@ -458,9 +458,9 @@ func (s *Session) handleReadingKey(key string) bool {
 	case "ctrl+u":
 		s.scrollBy(-s.halfPageStep())
 	case "f", "ctrl+f":
-		s.scrollBy(s.pageStep())
+		s.scrollBy(s.ViewportHeight())
 	case "b", "ctrl+b":
-		s.scrollBy(-s.pageStep())
+		s.scrollBy(-s.ViewportHeight())
 	case "G", "shift+g":
 		s.setOffset(s.maxOffset())
 	case "h":
@@ -529,12 +529,4 @@ func (s *Session) halfPageStep() int {
 		return 0
 	}
 	return max(1, vh/2)
-}
-
-func (s *Session) pageStep() int {
-	vh := s.ViewportHeight()
-	if vh <= 0 {
-		return 0
-	}
-	return vh
 }

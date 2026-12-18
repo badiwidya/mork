@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/url"
 	"path"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -228,15 +229,6 @@ func plainPrefixPart(text string) []prefixPart {
 	return []prefixPart{{text: text, kind: prefixPlain}}
 }
 
-func clonePrefixParts(parts []prefixPart) []prefixPart {
-	if len(parts) == 0 {
-		return nil
-	}
-	out := make([]prefixPart, len(parts))
-	copy(out, parts)
-	return out
-}
-
 func (l listItemLayout) apply(b *block, first bool) {
 	if first {
 		if b.listPrefixW > 0 {
@@ -246,7 +238,7 @@ func (l listItemLayout) apply(b *block, first bool) {
 			b.listContPrefix = strings.Repeat(" ", l.firstPrefixW) + b.listContPrefix
 			b.listPrefixW += l.firstPrefixW
 		} else {
-			b.listPrefix = clonePrefixParts(l.firstPrefix)
+			b.listPrefix = slices.Clone(l.firstPrefix)
 			b.listContPrefix = strings.Repeat(" ", l.firstPrefixW)
 			b.listPrefixW = l.firstPrefixW
 		}
@@ -440,14 +432,7 @@ func (e *inlineExtractor) appendSpan(txt string, st inlineStyle, dest string) {
 }
 
 func (e *inlineExtractor) appendText(n *ast.Text, st inlineStyle, dest string) {
-	val := n.Value(e.src)
-	var txt string
-	if n.IsRaw() {
-		txt = sanitize.Text(string(val))
-	} else {
-		txt = decodeProseBytes(val)
-	}
-	e.appendSpan(txt, st, dest)
+	e.appendSpan(decodeInlineBytes(n.Value(e.src), n.IsRaw()), st, dest)
 	if n.HardLineBreak() {
 		e.spans = append(e.spans, inlineSpan{hardBreak: true})
 	} else if n.SoftLineBreak() {
@@ -456,13 +441,7 @@ func (e *inlineExtractor) appendText(n *ast.Text, st inlineStyle, dest string) {
 }
 
 func (e *inlineExtractor) appendString(n *ast.String, st inlineStyle, dest string) {
-	var txt string
-	if n.IsCode() || n.IsRaw() {
-		txt = sanitize.Text(string(n.Value))
-	} else {
-		txt = decodeProseBytes(n.Value)
-	}
-	e.appendSpan(txt, st, dest)
+	e.appendSpan(decodeInlineBytes(n.Value, n.IsCode() || n.IsRaw()), st, dest)
 }
 
 func (e *inlineExtractor) appendCodeSpan(n *ast.CodeSpan, st inlineStyle, dest string) {
@@ -542,20 +521,12 @@ func (e *inlineExtractor) appendImageAltText(parent ast.Node, b *strings.Builder
 	for child := parent.FirstChild(); child != nil; child = child.NextSibling() {
 		switch n := child.(type) {
 		case *ast.Text:
-			if n.IsRaw() {
-				b.WriteString(sanitize.Text(string(n.Value(e.src))))
-			} else {
-				b.WriteString(decodeProseBytes(n.Value(e.src)))
-			}
+			b.WriteString(decodeInlineBytes(n.Value(e.src), n.IsRaw()))
 			if n.HardLineBreak() || n.SoftLineBreak() {
 				b.WriteString(" ")
 			}
 		case *ast.String:
-			if n.IsCode() || n.IsRaw() {
-				b.WriteString(sanitize.Text(string(n.Value)))
-			} else {
-				b.WriteString(decodeProseBytes(n.Value))
-			}
+			b.WriteString(decodeInlineBytes(n.Value, n.IsCode() || n.IsRaw()))
 		case *ast.CodeSpan:
 			b.WriteString(sanitize.Text(e.codeSpanText(n)))
 		default:
@@ -623,6 +594,13 @@ func emphasisStyle(st inlineStyle, level int) inlineStyle {
 		return st | styleBold
 	}
 	return st | styleItalic
+}
+
+func decodeInlineBytes(val []byte, raw bool) string {
+	if raw {
+		return sanitize.Text(string(val))
+	}
+	return decodeProseBytes(val)
 }
 
 // decodeProseBytes resolves markup escapes and HTML references, then
