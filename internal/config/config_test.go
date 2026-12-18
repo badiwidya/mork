@@ -1,6 +1,8 @@
 package config_test
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -45,10 +47,10 @@ func TestLoadMissingConfigReturnsDefaultsAndCreatesNothing(t *testing.T) {
 	if want := config.Default(); cfg != want {
 		t.Errorf("Load() = %+v, want %+v", cfg, want)
 	}
-	if _, err := os.Stat(filepath.Join(xdg, "mdr", "config.toml")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(xdg, "mdr", "config.toml")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("config file stat error = %v, want not exist (no file or dir created)", err)
 	}
-	if _, err := os.Stat(filepath.Join(xdg, "mdr")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(xdg, "mdr")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("mdr dir stat error = %v, want not exist", err)
 	}
 }
@@ -118,15 +120,35 @@ func TestLoadMalformedTOML(t *testing.T) {
 func TestLoadUnknownConfigKey(t *testing.T) {
 	t.Parallel()
 
-	xdg := t.TempDir()
-	writeConfigFile(t, xdg, "maxwidth = 80\n")
-
-	_, err := config.Load(getenvFor(xdg), homeFor(t.TempDir()))
-	if err == nil {
-		t.Fatal("Load() error = nil, want unknown key error")
+	tests := []struct {
+		name    string
+		content string
+		want    string
+	}{
+		{name: "unknown key", content: "maxwidth = 80\n", want: `unknown config key "maxwidth"`},
+		{name: "nested table", content: "[extra.nested]\nfoo = 1\n", want: `unknown config key "extra"`},
+		{name: "quoted dotted key", content: `"extra.key" = 1`, want: `unknown config key "extra.key"`},
+		{
+			name:    "first sorted unknown key before type error",
+			content: "theme = false\nzeta = 1\nalpha = 2\n",
+			want:    `unknown config key "alpha"`,
+		},
 	}
-	if !strings.Contains(err.Error(), `unknown config key "maxwidth"`) {
-		t.Errorf("Load() error = %q, want unknown config key \"maxwidth\"", err.Error())
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			xdg := t.TempDir()
+			writeConfigFile(t, xdg, tt.content)
+
+			_, err := config.Load(getenvFor(xdg), homeFor(t.TempDir()))
+			if err == nil {
+				t.Fatal("Load() error = nil, want unknown key error")
+			}
+			if !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("Load() error = %q, want %s", err.Error(), tt.want)
+			}
+		})
 	}
 }
 
@@ -213,9 +235,11 @@ func TestApplyOverridesNegativeWidthFails(t *testing.T) {
 	t.Parallel()
 
 	neg := -1
-	if _, err := config.ApplyOverrides(config.Default(), config.Overrides{MaxWidth: &neg}); err == nil {
+	_, err := config.ApplyOverrides(config.Default(), config.Overrides{MaxWidth: &neg})
+	if err == nil {
 		t.Fatal("ApplyOverrides() error = nil, want error")
-	} else if !strings.Contains(err.Error(), "must be 0 or greater") {
+	}
+	if !strings.Contains(err.Error(), "must be 0 or greater") {
 		t.Errorf("ApplyOverrides() error = %q, want must be 0 or greater", err.Error())
 	}
 }
