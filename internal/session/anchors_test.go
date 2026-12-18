@@ -396,3 +396,36 @@ func TestAnchorsStepHeadingSkipsEmptyHeadings(t *testing.T) {
 		t.Errorf("after [h top line = %q, want One heading", top)
 	}
 }
+
+func TestAnchorsStepHeadingVisitsNonAlphanumericHeadings(t *testing.T) {
+	t.Parallel()
+
+	content := strings.Join([]string{
+		"# One",
+		"One body",
+		"#",
+		"## ???",
+		"Symbol body",
+		"## 🚀",
+		"Emoji body",
+		"Tail one",
+	}, "\n\n")
+	s := session.New([]byte(content), 40, 3)
+
+	anchorPress(t, s, "]", "h")
+	if top := anchorTop(t, s); !strings.Contains(top, "???") {
+		t.Fatalf("after first ]h top line = %q, want ??? heading", top)
+	}
+	anchorPress(t, s, "]", "h")
+	if top := anchorTop(t, s); !strings.Contains(top, "🚀") {
+		t.Fatalf("after second ]h top line = %q, want 🚀 heading", top)
+	}
+	anchorPress(t, s, "[", "h")
+	if top := anchorTop(t, s); !strings.Contains(top, "???") {
+		t.Fatalf("after first [h top line = %q, want ??? heading", top)
+	}
+	anchorPress(t, s, "[", "h")
+	if top := anchorTop(t, s); !strings.Contains(top, "One") {
+		t.Fatalf("after second [h top line = %q, want One heading", top)
+	}
+}

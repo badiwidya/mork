@@ -99,19 +99,13 @@ func (s *Session) followSameDocAnchor(fragment string) {
 		s.feedback = sanitize.Diagnostic(fmt.Sprintf("heading not found: #%s", fragment))
 		return
 	}
-	s.saveCurrentVisit()
-	next := visit{
+	s.pushVisit(visit{
 		doc:       s.doc,
 		docName:   s.docName,
 		baseDir:   s.baseDir,
 		anchor:    lineAnchor{blockIdx: blockIdx, textOffset: 0},
 		hasAnchor: true,
-	}
-	s.visits = append(s.visits[:s.visitIndex+1], next)
-	s.visitIndex++
-	s.restoreVisit(next)
-	s.pendingKey = ""
-	s.feedback = ""
+	})
 }
 
 func (s *Session) openLocalMarkdown(targetPath, fragment string) {
@@ -132,15 +126,18 @@ func (s *Session) openLocalMarkdown(targetPath, fragment string) {
 		anchor = lineAnchor{blockIdx: blockIdx, textOffset: 0}
 		hasAnchor = true
 	}
-	s.saveCurrentVisit()
 	clean := filepath.Clean(targetPath)
-	next := visit{
+	s.pushVisit(visit{
 		doc:       doc,
 		anchor:    anchor,
 		docName:   sanitize.Diagnostic(filepath.Base(clean)),
 		baseDir:   filepath.Dir(clean),
 		hasAnchor: hasAnchor,
-	}
+	})
+}
+
+func (s *Session) pushVisit(next visit) {
+	s.saveCurrentVisit()
 	s.visits = append(s.visits[:s.visitIndex+1], next)
 	s.visitIndex++
 	s.restoreVisit(next)
@@ -386,30 +383,22 @@ func (s *Session) handleHelpKey(key string) bool {
 }
 
 func (s *Session) handleReadingKey(key string) bool {
-	if s.pendingKey != "" {
+	if pending := s.pendingKey; pending != "" {
+		s.pendingKey = ""
+		s.feedback = ""
 		switch {
-		case s.pendingKey == "g" && key == "g":
-			s.pendingKey = ""
-			s.feedback = ""
+		case pending == "g" && key == "g":
 			s.setOffset(0)
 			return false
-		case s.pendingKey == "]" && key == "h":
-			s.pendingKey = ""
-			s.feedback = ""
+		case pending == "]" && key == "h":
 			s.stepHeading(1)
 			return false
-		case s.pendingKey == "[" && key == "h":
-			s.pendingKey = ""
-			s.feedback = ""
+		case pending == "[" && key == "h":
 			s.stepHeading(-1)
 			return false
 		case key == "esc":
-			s.pendingKey = ""
-			s.feedback = ""
 			return false
 		}
-		s.pendingKey = ""
-		s.feedback = ""
 	}
 	if key == "g" || key == "]" || key == "[" {
 		s.pendingKey = key
@@ -449,12 +438,14 @@ func (s *Session) stepHeading(dir int) {
 	if len(s.layout.lines) == 0 {
 		return
 	}
-	lines := make([]int, 0, len(s.doc.blocks))
-	for i, b := range s.doc.blocks {
-		if b.kind != blockHeading || b.headingID == "" {
+	var lines []int
+	lastBlock := -1
+	for lineIdx, a := range s.layout.anchors {
+		if a.textOffset < 0 || a.blockIdx == lastBlock || s.doc.blocks[a.blockIdx].kind != blockHeading {
 			continue
 		}
-		lines = append(lines, s.layout.lineForAnchor(lineAnchor{blockIdx: i, textOffset: 0}))
+		lastBlock = a.blockIdx
+		lines = append(lines, lineIdx)
 	}
 	if dir > 0 {
 		for _, line := range lines {
