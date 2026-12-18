@@ -95,18 +95,16 @@ func resolveConfig(deps Deps, ov config.Overrides) (config.Config, error) {
 	return config.ApplyOverrides(base, ov)
 }
 
-func resolveArgs(deps Deps, fs *flag.FlagSet, flags flagValues) (config.Config, []string, bool) {
+func resolveArgs(deps Deps, fs *flag.FlagSet, flags flagValues) (config.Config, []string, error) {
 	cfg, err := resolveConfig(deps, flags.overrides(fs))
 	if err != nil {
-		writeError(deps.Stderr, err)
-		return config.Config{}, nil, false
+		return config.Config{}, nil, err
 	}
 	posArgs := fs.Args()
 	if len(posArgs) > 1 {
-		writeError(deps.Stderr, errors.New("usage: mdr [file.md | dir] (at most one path)"))
-		return config.Config{}, nil, false
+		return config.Config{}, nil, errors.New("usage: mdr [file.md | dir] (at most one path)")
 	}
-	return cfg, posArgs, true
+	return cfg, posArgs, nil
 }
 
 func Run(args []string, deps Deps) int {
@@ -128,8 +126,9 @@ func Run(args []string, deps Deps) int {
 		return 0
 	}
 
-	cfg, posArgs, ok := resolveArgs(deps, fs, flags)
-	if !ok {
+	cfg, posArgs, err := resolveArgs(deps, fs, flags)
+	if err != nil {
+		writeError(deps.Stderr, err)
 		return 1
 	}
 
@@ -160,6 +159,7 @@ func Run(args []string, deps Deps) int {
 	if cfg.HotReload && doc.watchPath != "" {
 		watchCtx, cancelWatch := context.WithCancel(context.Background())
 		defer cancelWatch()
+		// Hot reload is best-effort: keep reading even if the file watcher cannot start.
 		if reloads, err := watch.File(watchCtx, doc.watchPath); err == nil {
 			runOpts = append(runOpts, tui.WithReloads(reloads))
 		}
