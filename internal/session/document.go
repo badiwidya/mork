@@ -26,6 +26,7 @@ const (
 	blockParagraph
 	blockSeparator
 	blockRaw
+	blockTable
 )
 
 type inlineSpan struct {
@@ -48,6 +49,7 @@ type block struct {
 	tight          bool
 	spans          []inlineSpan
 	rawLines       []string
+	table          *tableData
 }
 
 type prefixKind uint8
@@ -100,6 +102,7 @@ var markdownParser = goldmark.New(
 		extension.Strikethrough,
 		extension.Linkify,
 		extension.TaskList,
+		extension.Table,
 	),
 )
 
@@ -151,6 +154,8 @@ func (e *blockExtractor) extractBlock(child ast.Node, quoteDepth int) {
 		e.extractBlocks(n, quoteDepth+1)
 	case *ast.ThematicBreak:
 		e.blocks = append(e.blocks, block{kind: blockSeparator, quoteDepth: quoteDepth})
+	case *extast.Table:
+		e.extractTable(n, quoteDepth)
 	case *ast.FencedCodeBlock:
 		e.appendRawBlock(quoteDepth, e.fencedCodeLines(n))
 	case *ast.CodeBlock, *ast.HTMLBlock:
@@ -577,15 +582,31 @@ func formatImagePlaceholder(label string, unavailable bool) string {
 
 func resolveDocumentImages(doc *document, baseDir string) {
 	for i := range doc.blocks {
-		for j := range doc.blocks[i].spans {
-			span := &doc.blocks[i].spans[j]
-			// Wrapped images open their outer link, so inner-file
-			// availability must not mark them unavailable.
-			if span.imageSrc == "" || span.dest != span.imageSrc {
-				continue
-			}
-			span.text = formatImagePlaceholder(span.imageLabel, isLocalImageUnavailable(baseDir, span.imageSrc))
+		resolveSpanImages(doc.blocks[i].spans, baseDir)
+		table := doc.blocks[i].table
+		if table == nil {
+			continue
 		}
+		for c := range table.headers {
+			resolveSpanImages(table.headers[c], baseDir)
+		}
+		for r := range table.rows {
+			for c := range table.rows[r] {
+				resolveSpanImages(table.rows[r][c], baseDir)
+			}
+		}
+	}
+}
+
+func resolveSpanImages(spans []inlineSpan, baseDir string) {
+	for j := range spans {
+		span := &spans[j]
+		// Wrapped images open their outer link, so inner-file
+		// availability must not mark them unavailable.
+		if span.imageSrc == "" || span.dest != span.imageSrc {
+			continue
+		}
+		span.text = formatImagePlaceholder(span.imageLabel, isLocalImageUnavailable(baseDir, span.imageSrc))
 	}
 }
 

@@ -254,7 +254,7 @@ func TestMarkdownUnfamiliarSyntaxRetained(t *testing.T) {
 	got := joinedLines(t, "Math: $$x^2 + y^2$$ and :::note custom ::: and <span>kept</span>\n\n| A | B |\n| - | - |\n| 1 | 2 |\n", 60)
 	for _, want := range []string{
 		"$$x^2", "y^2$$", ":::note", "custom", ":::",
-		"<span>kept</span>", "| A | B |", "| - | - |", "| 1 | 2 |",
+		"<span>kept</span>", "┌───┬───┐", "A", "B", "├───┼───┤", "1", "2", "└───┴───┘",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("VisibleLines() = %q, want substring %q", got, want)

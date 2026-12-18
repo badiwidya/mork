@@ -172,6 +172,11 @@ func layoutBlock(b block, width int, pal palette) []laidLine {
 		return []laidLine{{text: firstPrefix + rule, textOffset: 0, visualWidth: totalPrefixW + availWidth}}
 	case blockRaw:
 		return layoutRawBlock(firstPrefix, contPrefix, totalPrefixW, b.rawLines, availWidth)
+	case blockTable:
+		if b.table == nil {
+			return nil
+		}
+		return prefixLaidLines(firstPrefix, contPrefix, totalPrefixW, layoutTable(b.table, availWidth, pal))
 	default:
 		return nil
 	}
