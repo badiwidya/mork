@@ -6,7 +6,6 @@ import (
 
 var helpEntries = []string{
 	"Keyboard Shortcuts",
-	"",
 	"  j / k                 Scroll down / up one line",
 	"  Ctrl+d / Ctrl+u       Scroll down / up half a viewport",
 	"  f / b                 Scroll down / up one viewport (tmux-safe)",
@@ -14,8 +13,9 @@ var helpEntries = []string{
 	"  gg / G                Jump to start / end of document",
 	"  h / l                 Go back / forward in history",
 	"  ]h / [h               Jump to next / previous heading",
+	"  t                     Toggle table of contents",
 	"  ?                     Open this help",
-	"  q / Esc               Close help (q quits while reading)",
+	"  q / Esc               Close help or contents (q quits while reading)",
 }
 
 func helpLines(width, height int, pal palette) []string {

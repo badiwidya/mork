@@ -42,6 +42,9 @@ type Session struct {
 	visitIndex    int
 	pendingKey    string
 	helpOpen      bool
+	tocOpen       bool
+	tocCursor     int
+	tocScroll     int
 	hasAnchor     bool
 	snapshot      bool
 }
@@ -139,6 +142,13 @@ func (s *Session) HandleClick(x, y int) {
 	if x < 0 || y < 0 || y >= s.ViewportHeight() {
 		return
 	}
+	if s.tocOpen {
+		var handled bool
+		x, handled = s.handleTOCClick(x, y)
+		if handled {
+			return
+		}
+	}
 	dest, ok := s.layout.linkAt(s.offset+y, x)
 	if !ok {
 		return
@@ -234,9 +244,17 @@ func (s *Session) setDocument(content []byte) {
 	s.rebuildLayout()
 }
 
+func (s *Session) viewportWidth() int {
+	if !s.tocOpen {
+		return s.width
+	}
+	_, _, vpW := tocLayoutWidths(s.width)
+	return vpW
+}
+
 func (s *Session) rebuildLayout() {
-	if s.width > 0 {
-		s.layout = buildLayout(s.doc, s.width, s.maxWidth, s.theme)
+	if vpW := s.viewportWidth(); vpW > 0 {
+		s.layout = buildLayout(s.doc, vpW, s.maxWidth, s.theme)
 	} else {
 		s.layout = layout{}
 	}
@@ -286,6 +304,11 @@ func (s *Session) restoreVisit(v visit) {
 		s.offset = s.layout.lineForAnchor(s.anchor)
 	}
 	s.clampOffset()
+	if s.tocOpen {
+		s.syncTOCCursorToViewport()
+	} else {
+		s.clampTOCState()
+	}
 }
 
 func (s *Session) goBack() {
@@ -319,6 +342,7 @@ func (s *Session) Reload(content []byte) {
 	if len(s.visits) > 0 {
 		s.saveCurrentVisit()
 	}
+	s.clampTOCState()
 }
 
 func (s *Session) ReloadFailed(err error) {
@@ -341,15 +365,20 @@ func (s *Session) Resize(width, height int) {
 	}
 	s.width = max(0, width)
 	s.height = max(0, height)
-	if s.width == 0 {
+	if panelW, _, _ := tocLayoutWidths(s.width); s.tocOpen && panelW <= 0 {
+		s.tocOpen = false
+	}
+	vpW := s.viewportWidth()
+	if vpW == 0 {
 		s.layout = layout{}
-	} else if s.width != s.layout.width || s.maxWidth != s.layout.maxWidth || s.theme != s.layout.theme {
-		s.layout = buildLayout(s.doc, s.width, s.maxWidth, s.theme)
+	} else if vpW != s.layout.width || s.maxWidth != s.layout.maxWidth || s.theme != s.layout.theme {
+		s.layout = buildLayout(s.doc, vpW, s.maxWidth, s.theme)
 	}
 	if s.hasAnchor && len(s.layout.anchors) > 0 {
 		s.offset = s.layout.lineForAnchor(s.anchor)
 	}
 	s.clampOffset()
+	s.clampTOCState()
 }
 
 func (s *Session) ViewportHeight() int {
@@ -364,12 +393,24 @@ func (s *Session) VisibleLines() []string {
 	if s.helpOpen {
 		return helpLines(s.width, vh, paletteForTheme(s.theme))
 	}
-	if len(s.layout.lines) == 0 {
-		return nil
-	}
 	start := min(s.offset, len(s.layout.lines))
 	end := min(start+vh, len(s.layout.lines))
-	return slices.Clone(s.layout.lines[start:end])
+	docLines := s.layout.lines[start:end]
+	if s.tocOpen {
+		panelW, _, vpW := tocLayoutWidths(s.width)
+		if panelW > 0 {
+			return tocView{
+				entries: tocEntries(s.doc),
+				cursor:  s.tocCursor,
+				scroll:  s.tocScroll,
+				panelW:  panelW,
+				vpW:     vpW,
+				vh:      vh,
+				pal:     paletteForTheme(s.theme),
+			}.render(docLines)
+		}
+	}
+	return slices.Clone(docLines)
 }
 
 func (s *Session) StatusLine() string {
@@ -453,6 +494,9 @@ func (s *Session) HandleKey(key string) bool {
 	if s.helpOpen {
 		return s.handleHelpKey(key)
 	}
+	if s.tocOpen {
+		return s.handleTOCKey(key)
+	}
 	return s.handleReadingKey(key)
 }
 
@@ -494,6 +538,8 @@ func (s *Session) handleReadingKey(key string) bool {
 	case "?":
 		s.helpOpen = true
 		s.feedback = "Help — q/Esc to close"
+	case "t":
+		s.toggleTOC(true)
 	case "j":
 		s.scrollBy(1)
 	case "k":
