@@ -373,3 +373,26 @@ func TestAnchorsPendingPrefixCancel(t *testing.T) {
 		}
 	})
 }
+
+func TestAnchorsStepHeadingSkipsEmptyHeadings(t *testing.T) {
+	t.Parallel()
+
+	content := strings.Join([]string{
+		"# One",
+		"One body",
+		"#",
+		"## Three",
+		"Three body",
+		"Tail one",
+	}, "\n\n")
+	s := session.New([]byte(content), 40, 3)
+
+	anchorPress(t, s, "]", "h")
+	if top := anchorTop(t, s); !strings.Contains(top, "Three") {
+		t.Errorf("after ]h top line = %q, want Three heading", top)
+	}
+	anchorPress(t, s, "[", "h")
+	if top := anchorTop(t, s); !strings.Contains(top, "One") {
+		t.Errorf("after [h top line = %q, want One heading", top)
+	}
+}

@@ -451,7 +451,7 @@ func (s *Session) stepHeading(dir int) {
 	}
 	lines := make([]int, 0, len(s.doc.blocks))
 	for i, b := range s.doc.blocks {
-		if b.kind != blockHeading {
+		if b.kind != blockHeading || b.headingID == "" {
 			continue
 		}
 		lines = append(lines, s.layout.lineForAnchor(lineAnchor{blockIdx: i, textOffset: 0}))
