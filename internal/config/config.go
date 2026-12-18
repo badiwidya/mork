@@ -82,27 +82,24 @@ func ValidateMaxWidth(n int) error {
 	return nil
 }
 
-func Path(getenv func(string) string, userHomeDir func() (string, error)) (string, error) {
+func configPath(getenv func(string) string, userHomeDir func() (string, error)) string {
 	if getenv != nil {
 		if xdg := getenv("XDG_CONFIG_HOME"); xdg != "" {
-			return filepath.Join(xdg, "mdr", "config.toml"), nil
+			return filepath.Join(xdg, "mdr", "config.toml")
 		}
 	}
 	if userHomeDir == nil {
-		return "", nil
+		return ""
 	}
 	home, err := userHomeDir()
 	if err == nil && home != "" {
-		return filepath.Join(home, ".config", "mdr", "config.toml"), nil
+		return filepath.Join(home, ".config", "mdr", "config.toml")
 	}
-	return "", nil
+	return ""
 }
 
 func Load(getenv func(string) string, userHomeDir func() (string, error)) (Config, error) {
-	cfgPath, err := Path(getenv, userHomeDir)
-	if err != nil {
-		return Config{}, err
-	}
+	cfgPath := configPath(getenv, userHomeDir)
 	if cfgPath == "" {
 		return Default(), nil
 	}
@@ -180,30 +177,14 @@ func decode(data []byte) (Config, error) {
 	}
 
 	cfg := Default()
-	if raw.Theme != nil {
-		theme, err := ParseTheme(*raw.Theme)
-		if err != nil {
-			return Config{}, err
-		}
-		cfg.Theme = theme
-	}
 	if raw.HotReload != nil {
 		cfg.HotReload = *raw.HotReload
 	}
-	if raw.Images != nil {
-		images, err := ParseImageMode(*raw.Images)
-		if err != nil {
-			return Config{}, err
-		}
-		cfg.Images = images
-	}
-	if raw.MaxWidth != nil {
-		if err := ValidateMaxWidth(*raw.MaxWidth); err != nil {
-			return Config{}, err
-		}
-		cfg.MaxWidth = *raw.MaxWidth
-	}
-	return cfg, nil
+	return ApplyOverrides(cfg, Overrides{
+		Theme:    raw.Theme,
+		Images:   raw.Images,
+		MaxWidth: raw.MaxWidth,
+	})
 }
 
 func ApplyOverrides(base Config, ov Overrides) (Config, error) {
