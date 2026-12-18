@@ -29,7 +29,6 @@ func watchFile(ctx context.Context, path string, quiet, maxWait time.Duration) (
 	if err != nil {
 		return nil, err
 	}
-	absPath = filepath.Clean(absPath)
 
 	w, err := fsnotify.NewWatcher()
 	if err != nil {
@@ -116,17 +115,15 @@ func newDebounceState(out chan struct{}, quiet, maxWait time.Duration) *debounce
 }
 
 func (s *debounceState) stopAll() {
-	stopTimer(s.quietTimer)
-	stopTimer(s.maxTimer)
+	s.quietTimer.Stop()
+	s.maxTimer.Stop()
 }
 
 func (s *debounceState) onRaw() {
 	if !s.pending {
 		s.pending = true
-		stopTimer(s.maxTimer)
 		s.maxTimer.Reset(s.maxWait)
 	}
-	stopTimer(s.quietTimer)
 	s.quietTimer.Reset(s.quiet)
 }
 
@@ -157,15 +154,6 @@ func (s *debounceState) run(ctx context.Context, raw <-chan struct{}) {
 			s.flush()
 		case <-s.maxTimer.C:
 			s.flush()
-		}
-	}
-}
-
-func stopTimer(t *time.Timer) {
-	if !t.Stop() {
-		select {
-		case <-t.C:
-		default:
 		}
 	}
 }
