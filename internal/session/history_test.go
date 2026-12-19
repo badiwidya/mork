@@ -44,9 +44,12 @@ func histWantTop(t *testing.T, s *session.Session, want string) {
 func histSetup(t *testing.T) *session.Session {
 	t.Helper()
 	dir := t.TempDir()
+	readmePath := filepath.Join(dir, "README.md")
 	writeFile(t, filepath.Join(dir, "guide.md"), histGuideContent())
-	writeFile(t, filepath.Join(dir, "README.md"), histReadmeContent())
-	return newLinkedSession(dir, "README.md", histReadmeContent(), 40)
+	writeFile(t, readmePath, histReadmeContent())
+	s := newLinkedSession(dir, "README.md", histReadmeContent(), 40)
+	s.SetFilePath(readmePath)
+	return s
 }
 
 func TestHistoryBackAndForwardRestorePassages(t *testing.T) {
@@ -245,7 +248,9 @@ func TestHistoryReloadUpdatesCurrentVisit(t *testing.T) {
 	pressKeys(t, s, "j", "j", "j", "j")
 	histWantTop(t, s, "GUIDE 03")
 
-	s.Reload([]byte(histDoc("Reloaded", 8)))
+	content := histDoc("Reloaded", 8)
+	writeFile(t, s.FilePath(), content)
+	s.Reload([]byte(content))
 	histWantTop(t, s, "Reloaded 03")
 
 	pressKeys(t, s, "h")
@@ -253,6 +258,75 @@ func TestHistoryReloadUpdatesCurrentVisit(t *testing.T) {
 
 	pressKeys(t, s, "l")
 	histWantTop(t, s, "Reloaded 03")
+}
+
+func TestHistoryKeepsPassagesInFilesChangedWhileAway(t *testing.T) {
+	t.Parallel()
+
+	s := histSetup(t)
+	readmePath := s.FilePath()
+
+	pressKeys(t, s, "j", "j")
+	s.HandleClick(0, 2)
+	guidePath := s.FilePath()
+	pressKeys(t, s, "j", "j", "j", "j")
+	histWantTop(t, s, "GUIDE 03")
+
+	writeFile(t, readmePath, "New README opening\n\n"+histReadmeContent())
+	pressKeys(t, s, "h")
+	histWantTop(t, s, "README 02")
+	pressKeys(t, s, "k", "k", "k", "k")
+	histWantTop(t, s, "New README opening")
+
+	writeFile(t, guidePath, "New guide opening\n\n"+histGuideContent())
+	pressKeys(t, s, "l")
+	histWantTop(t, s, "GUIDE 03")
+	pressKeys(t, s, "k", "k", "k", "k", "k", "k")
+	histWantTop(t, s, "New guide opening")
+}
+
+func TestHistoryFallsBackToDisplayedLineOffset(t *testing.T) {
+	t.Parallel()
+
+	s := histSetup(t)
+	readmePath := s.FilePath()
+
+	pressKeys(t, s, "j", "j")
+	s.HandleClick(0, 2)
+	guidePath := s.FilePath()
+	pressKeys(t, s, "j", "j", "j", "j")
+	histWantTop(t, s, "GUIDE 03")
+
+	writeFile(t, readmePath, "New opening\n\nFallback\n\n"+histReadmeContent()+"\n\nREADME 02")
+	pressKeys(t, s, "h")
+	histWantTop(t, s, "Fallback")
+
+	writeFile(t, guidePath, "First\n\nSecond\n\nThird\n\nFourth")
+	pressKeys(t, s, "l")
+	histWantTop(t, s, "Second")
+	wantStatusContains(t, s, "Bot")
+}
+
+func TestHistoryRestoresTableRowAfterNarrowingPane(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	readmePath := filepath.Join(dir, "README.md")
+	readme := "Intro\n\n|Name|Title|\n|---|---|\n|First|Hello long title|\n|[Second](guide.md)|Man|\n\nEnd\n\nBye"
+	writeFile(t, readmePath, readme)
+	writeFile(t, filepath.Join(dir, "guide.md"), "Guide")
+	s := newLinkedSession(dir, "README.md", readme, 40)
+	s.SetFilePath(readmePath)
+	s.Resize(40, 2)
+
+	scrollUntilTopContains(t, s, "Second")
+	s.HandleClick(3, 0)
+	wantTopContains(t, s, "Guide")
+	writeFile(t, readmePath, "New opening\n\n"+readme)
+	s.Resize(20, 2)
+
+	pressKeys(t, s, "h")
+	wantTopContains(t, s, "Second")
 }
 
 func TestHistoryNewSessionStartsIndependently(t *testing.T) {

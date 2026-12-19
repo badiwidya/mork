@@ -166,3 +166,120 @@ func TestSessionReload(t *testing.T) {
 		}
 	})
 }
+
+func TestReloadKeepsPassageWithinUniqueBlock(t *testing.T) {
+	t.Parallel()
+
+	content := "Intro\n\nFirst phrase Second phrase Third phrase\n\nClosing\n\nEnd"
+	s := session.New([]byte(content), 16, 4)
+	pressKeys(t, s, "j", "j", "j")
+	histWantTop(t, s, "Second phrase")
+
+	s.Reload([]byte("New opening\n\n" + content))
+
+	histWantTop(t, s, "Second phrase")
+}
+
+func TestReloadKeepsTableHeaderInView(t *testing.T) {
+	t.Parallel()
+
+	content := "Intro\n\n| Name | Count |\n| --- | --- |\n| Elm | 3 |\n| Oak | 8 |\n\nClosing"
+	s := session.New([]byte(content), 40, 4)
+	pressKeys(t, s, "j", "j")
+	if top := stripANSI(topLine(t, s)); !strings.HasPrefix(top, "┌") {
+		t.Fatalf("top line before reload = %q, want the table's top border", top)
+	}
+
+	s.Reload([]byte("New opening\n\n" + content))
+
+	if top := stripANSI(topLine(t, s)); !strings.HasPrefix(top, "┌") {
+		t.Errorf("top line after reload = %q, want the table's top border", top)
+	}
+}
+
+func TestReloadFallsBackToDisplayedLineOffset(t *testing.T) {
+	t.Parallel()
+
+	const tail = "\n\nClosing\n\nEnd"
+	const before = "Intro\n\nPassage" + tail
+	const opening = "New opening\n\nFallback\n\n"
+	tests := []struct {
+		name   string
+		before string
+		after  string
+		top    string
+	}{
+		{"changed text", before, opening + "Edited passage" + tail, "Fallback"},
+		{"changed to heading", before, opening + "# Passage" + tail, "Fallback"},
+		{"changed to quote", before, opening + "> Passage" + tail, "Fallback"},
+		{"missing block", before, opening + "Closing\n\nEnd", "Fallback"},
+		{"repeated in new version", before, opening + "Passage" + tail + "\n\nPassage", "Fallback"},
+		{"repeated in old version", before + "\n\nPassage", opening + "Passage" + tail, "Fallback"},
+		{"shorter document", before, "Only\n\nEnd", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			s := session.New([]byte(tt.before), 40, 3)
+			pressKeys(t, s, "j", "j")
+			histWantTop(t, s, "Passage")
+			s.Reload([]byte(tt.after))
+			histWantTop(t, s, tt.top)
+		})
+	}
+}
+
+func TestReloadFallsBackWhenListItemBecomesNumbered(t *testing.T) {
+	t.Parallel()
+
+	s := session.New([]byte("Intro\n\n- Passage\n\nClosing\n\nEnd"), 40, 3)
+	pressKeys(t, s, "j", "j")
+	if top := stripANSI(topLine(t, s)); !strings.HasSuffix(top, "Passage") {
+		t.Fatalf("top line before reload = %q, want the list item", top)
+	}
+
+	s.Reload([]byte("New opening\n\nFallback\n\n1. Passage\n\nClosing\n\nEnd"))
+
+	histWantTop(t, s, "Fallback")
+}
+
+func TestReloadFallsBackWhenSoftWhitespaceBecomesHardBreak(t *testing.T) {
+	t.Parallel()
+
+	s := session.New([]byte("Intro\n\nAlpha&#10;Beta\n\nClosing\n\nEnd"), 40, 3)
+	pressKeys(t, s, "j", "j")
+	histWantTop(t, s, "Alpha Beta")
+
+	s.Reload([]byte("New opening\n\nFallback\n\nAlpha  \nBeta\n\nClosing\n\nEnd"))
+
+	histWantTop(t, s, "Fallback")
+}
+
+func TestReloadKeepsPassageWhileViewportIsHidden(t *testing.T) {
+	t.Parallel()
+
+	const content = "Intro\n\nPassage\n\nClosing\n\nEnd"
+	s := session.New([]byte(content), 40, 3)
+	pressKeys(t, s, "j", "j")
+	histWantTop(t, s, "Passage")
+
+	s.Resize(40, 1)
+	s.Reload([]byte("New opening\n\n" + content))
+	s.Resize(40, 3)
+
+	histWantTop(t, s, "Passage")
+}
+
+func TestReloadKeepsFallbackOffsetWhileViewportIsHidden(t *testing.T) {
+	t.Parallel()
+
+	s := session.New([]byte("Intro\n\nPassage\n\nClosing\n\nEnd"), 40, 3)
+	pressKeys(t, s, "j", "j")
+	histWantTop(t, s, "Passage")
+
+	s.Resize(40, 1)
+	s.Reload([]byte("New opening\n\nFallback\n\nClosing\n\nEnd"))
+	s.Resize(40, 3)
+
+	histWantTop(t, s, "Fallback")
+}

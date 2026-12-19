@@ -118,9 +118,10 @@ func layoutTableVertical(t *tableData, availWidth int, pal palette) []laidLine {
 		base, nextBase := offsets[r+1], offsets[r+2]
 		if r > 0 {
 			out = append(out, laidLine{
-				text:        pal.apply(pal.sgr(pal.ruleParam), strings.Repeat("─", availWidth)),
-				textOffset:  base,
-				visualWidth: availWidth,
+				text:          pal.apply(pal.sgr(pal.ruleParam), strings.Repeat("─", availWidth)),
+				textOffset:    base,
+				visualWidth:   availWidth,
+				isTableBorder: true,
 			})
 		}
 		out = append(out, layoutVerticalRow(t.headers, row, availWidth, base, nextBase, pal)...)
@@ -312,9 +313,10 @@ func (r tableRenderer) borderLine(left, mid, right string, offset int) laidLine 
 	}
 	b.WriteString(right)
 	return laidLine{
-		text:        r.border(b.String()),
-		textOffset:  offset,
-		visualWidth: r.width,
+		text:          r.border(b.String()),
+		textOffset:    offset,
+		visualWidth:   r.width,
+		isTableBorder: true,
 	}
 }
 

@@ -222,10 +222,7 @@ func (s *Session) toggleTOC(open bool) {
 	s.tocOpen = open
 	s.pendingKey = ""
 	s.rebuildLayout()
-	if s.hasAnchor && len(s.layout.anchors) > 0 {
-		s.offset = s.layout.lineForAnchor(s.anchor)
-	}
-	s.clampOffset()
+	s.restoreOffset()
 	if open {
 		s.syncTOCCursorToViewport()
 	}

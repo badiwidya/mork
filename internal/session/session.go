@@ -1,6 +1,7 @@
 package session
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -15,6 +16,7 @@ import (
 type visit struct {
 	doc       document
 	anchor    lineAnchor
+	topAnchor lineAnchor
 	docName   string
 	baseDir   string
 	filePath  string
@@ -76,10 +78,7 @@ func (s *Session) SetMaxWidth(maxWidth int) {
 	}
 	s.maxWidth = max(0, maxWidth)
 	s.rebuildLayout()
-	if s.hasAnchor && len(s.layout.anchors) > 0 {
-		s.offset = s.layout.lineForAnchor(s.anchor)
-	}
-	s.clampOffset()
+	s.restoreOffset()
 }
 
 func (s *Session) StatusBarStyle() (string, string) {
@@ -221,7 +220,7 @@ func (s *Session) pushVisit(next visit) {
 	s.saveCurrentVisit()
 	s.visits = append(s.visits[:s.visitIndex+1], next)
 	s.visitIndex++
-	s.restoreVisit(next)
+	s.restoreVisit(next, next.doc)
 	s.pendingKey = ""
 	s.feedback = ""
 }
@@ -236,12 +235,6 @@ func (s *Session) openExternalTarget(target string) {
 		return
 	}
 	s.feedback = ""
-}
-
-func (s *Session) setDocument(content []byte) {
-	s.doc = parseDocument(content)
-	resolveDocumentImages(&s.doc, s.baseDir)
-	s.rebuildLayout()
 }
 
 func (s *Session) viewportWidth() int {
@@ -264,17 +257,27 @@ func (s *Session) currentAnchor() (lineAnchor, bool) {
 	if s.hasAnchor {
 		return s.anchor, true
 	}
-	if len(s.layout.anchors) == 0 {
-		return lineAnchor{}, false
+	anchor := s.topAnchor()
+	return anchor, anchor.blockIdx >= 0
+}
+
+func (s *Session) topAnchor() lineAnchor {
+	if s.ViewportHeight() == 0 || len(s.layout.anchors) == 0 {
+		return lineAnchor{blockIdx: -1}
 	}
-	return s.layout.anchors[min(s.offset, len(s.layout.anchors)-1)], true
+	return s.layout.anchors[min(s.offset, len(s.layout.anchors)-1)]
 }
 
 func (s *Session) snapshotVisit() visit {
 	anchor, hasAnchor := s.currentAnchor()
+	top := s.topAnchor()
+	if top.blockIdx < 0 && hasAnchor {
+		top = anchor
+	}
 	return visit{
 		doc:       s.doc,
 		anchor:    anchor,
+		topAnchor: top,
 		docName:   s.docName,
 		baseDir:   s.baseDir,
 		filePath:  s.filePath,
@@ -288,27 +291,43 @@ func (s *Session) saveCurrentVisit() {
 	s.visits[s.visitIndex] = s.snapshotVisit()
 }
 
-func (s *Session) restoreVisit(v visit) {
-	s.doc = v.doc
+func (s *Session) restoreVisit(v visit, doc document) {
 	s.docName = v.docName
 	s.baseDir = v.baseDir
 	s.filePath = v.filePath
 	s.snapshot = v.snapshot
-	s.reloadWarning = ""
-	resolveDocumentImages(&s.doc, s.baseDir)
-	s.rebuildLayout()
-	s.anchor = v.anchor
-	s.hasAnchor = v.hasAnchor
-	s.offset = v.offset
-	if s.hasAnchor && len(s.layout.anchors) > 0 {
-		s.offset = s.layout.lineForAnchor(s.anchor)
-	}
-	s.clampOffset()
+	s.restoreDocument(v, doc)
 	if s.tocOpen {
 		s.syncTOCCursorToViewport()
 	} else {
 		s.clampTOCState()
 	}
+}
+
+func (s *Session) restoreDocument(v visit, doc document) {
+	s.doc = doc
+	s.reloadWarning = ""
+	resolveDocumentImages(&s.doc, s.baseDir)
+	s.rebuildLayout()
+	s.anchor = v.anchor
+	s.hasAnchor = v.hasAnchor
+	if v.doc.revision != s.doc.revision {
+		// A saved reflow anchor can sit below the top of a clamped viewport.
+		s.anchor, s.hasAnchor = v.doc.remapAnchor(v.topAnchor, s.doc)
+	}
+	s.offset = v.offset
+	s.restoreOffset()
+}
+
+func (s *Session) restoreOffset() {
+	// Keep the last displayed offset until there is a visible page to clamp to.
+	if s.width == 0 || s.ViewportHeight() == 0 {
+		return
+	}
+	if s.hasAnchor && len(s.layout.anchors) > 0 {
+		s.offset = s.layout.lineForAnchor(s.anchor)
+	}
+	s.clampOffset()
 }
 
 func (s *Session) goBack() {
@@ -326,19 +345,32 @@ func (s *Session) goForward() {
 func (s *Session) moveTo(target int) {
 	s.saveCurrentVisit()
 	s.visitIndex = target
-	s.restoreVisit(s.visits[s.visitIndex])
+	v := s.visits[target]
+	doc, err := v.loadDocument()
+	s.restoreVisit(v, doc)
 	s.pendingKey = ""
 	s.feedback = ""
+	if err != nil {
+		s.ReloadFailed(err)
+	}
+}
+
+func (v visit) loadDocument() (document, error) {
+	if v.filePath == "" {
+		return v.doc, nil
+	}
+	content, err := source.LoadFile(v.filePath)
+	if err != nil || sha256.Sum256(content) == v.doc.revision {
+		return v.doc, err
+	}
+	return parseDocument(content), nil
 }
 
 func (s *Session) Reload(content []byte) {
 	if s.snapshot {
 		return
 	}
-	s.reloadWarning = ""
-	s.setDocument(content)
-	s.hasAnchor = false
-	s.clampOffset()
+	s.restoreDocument(s.snapshotVisit(), parseDocument(content))
 	if len(s.visits) > 0 {
 		s.saveCurrentVisit()
 	}
@@ -374,10 +406,7 @@ func (s *Session) Resize(width, height int) {
 	} else if vpW != s.layout.width || s.maxWidth != s.layout.maxWidth || s.theme != s.layout.theme {
 		s.layout = buildLayout(s.doc, vpW, s.maxWidth, s.theme)
 	}
-	if s.hasAnchor && len(s.layout.anchors) > 0 {
-		s.offset = s.layout.lineForAnchor(s.anchor)
-	}
-	s.clampOffset()
+	s.restoreOffset()
 	s.clampTOCState()
 }
 

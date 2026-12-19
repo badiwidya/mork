@@ -28,6 +28,7 @@ func (e *blockExtractor) extractFootnoteList(list *extast.FootnoteList) {
 func (e *blockExtractor) extractFootnote(note *extast.Footnote) {
 	marker := fmt.Sprintf("[%d] ", note.Index)
 	layout := listItemLayout{
+		kind:         itemKind{marker: itemMarkerFootnote},
 		childIndent:  len(marker),
 		firstPrefix:  []prefixPart{{text: marker, kind: prefixFootnoteMarker}},
 		firstPrefixW: len(marker),

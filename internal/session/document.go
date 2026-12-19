@@ -1,6 +1,7 @@
 package session
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"net/url"
 	"path"
@@ -45,6 +46,7 @@ type block struct {
 	headingID      string
 	level          int
 	quoteBars      *quoteBar
+	itemKind       itemKind
 	listPrefix     []prefixPart
 	listContPrefix string
 	listPrefixW    int
@@ -71,7 +73,8 @@ type prefixPart struct {
 }
 
 type document struct {
-	blocks []block
+	blocks   []block
+	revision [sha256.Size]byte
 }
 
 func (d document) headingBlockIndex(fragment string) (int, bool) {
@@ -113,17 +116,19 @@ var markdownParser = goldmark.New(
 )
 
 func parseDocument(content []byte) document {
+	doc := document{revision: sha256.Sum256(content)}
 	clean := sanitize.Text(string(content))
 	clean = stripYAMLFrontMatter(clean)
 	if strings.TrimSpace(clean) == "" {
-		return document{}
+		return doc
 	}
 	src := []byte(clean)
 	root := markdownParser.Parser().Parse(text.NewReader(src))
 
 	extractor := &blockExtractor{src: src, headingCounts: map[string]int{}}
 	extractor.extractBlocks(root)
-	return document{blocks: extractor.blocks}
+	doc.blocks = extractor.blocks
+	return doc
 }
 
 type blockExtractor struct {
@@ -208,30 +213,37 @@ func (e *blockExtractor) headingID(spans []inlineSpan) string {
 }
 
 func (e *blockExtractor) extractList(n *ast.List, ctx listContext) {
-	// Ordered lists may legitimately start at 0, and the parser always
-	// sets Start for them, so it is used as-is.
-	num := n.Start
 	idx := 0
 	for child := n.FirstChild(); child != nil; child = child.NextSibling() {
 		item, ok := child.(*ast.ListItem)
 		if !ok {
 			continue
 		}
-		rawMarker := "• "
-		if n.IsOrdered() {
-			rawMarker = fmt.Sprintf("%d. ", num)
-			num++
-		}
-		e.extractListItem(n, item, idx, rawMarker, ctx)
+		e.extractListItem(n, item, idx, ctx)
 		idx++
 	}
 }
 
 type listItemLayout struct {
+	kind         itemKind
 	childIndent  int
 	firstPrefix  []prefixPart
 	firstPrefixW int
 	tightFirst   bool
+}
+
+type itemMarker uint8
+
+const (
+	itemMarkerNone itemMarker = iota
+	itemMarkerBullet
+	itemMarkerNumber
+	itemMarkerFootnote
+)
+
+type itemKind struct {
+	marker itemMarker
+	isTask bool
 }
 
 func prependPrefixParts(prefix, parts []prefixPart) []prefixPart {
@@ -252,6 +264,9 @@ func plainPrefixPart(text string) []prefixPart {
 }
 
 func (l listItemLayout) apply(b *block, first bool) {
+	if b.itemKind.marker == itemMarkerNone {
+		b.itemKind = l.kind
+	}
 	if first {
 		if b.listPrefixW > 0 {
 			// The block came from a nested structure (e.g. a list inside
@@ -281,7 +296,14 @@ func (l listItemLayout) apply(b *block, first bool) {
 	b.tight = false
 }
 
-func (e *blockExtractor) extractListItem(list *ast.List, item *ast.ListItem, idx int, rawMarker string, ctx listContext) {
+func (e *blockExtractor) extractListItem(list *ast.List, item *ast.ListItem, idx int, ctx listContext) {
+	rawMarker := "• "
+	marker := itemMarkerBullet
+	if list.IsOrdered() {
+		// An ordered list can start at zero.
+		rawMarker = fmt.Sprintf("%d. ", list.Start+idx)
+		marker = itemMarkerNumber
+	}
 	markerW := uniseg.StringWidth(rawMarker)
 	taskBox, taskW := listTaskBox(item)
 	firstPrefix := plainPrefixPart(strings.Repeat(" ", ctx.indent))
@@ -290,6 +312,7 @@ func (e *blockExtractor) extractListItem(list *ast.List, item *ast.ListItem, idx
 		firstPrefix = append(firstPrefix, taskBox)
 	}
 	layout := listItemLayout{
+		kind:         itemKind{marker: marker, isTask: taskW > 0},
 		childIndent:  ctx.indent + markerW,
 		firstPrefix:  firstPrefix,
 		firstPrefixW: ctx.indent + markerW + taskW,

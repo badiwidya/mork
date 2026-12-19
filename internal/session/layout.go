@@ -10,8 +10,14 @@ import (
 )
 
 type lineAnchor struct {
-	blockIdx   int
-	textOffset int // byte offset in block's logical text; -1 for inter-block blank line before blockIdx
+	blockIdx      int
+	textOffset    int // byte offset in block's logical text; -1 for inter-block blank line before blockIdx
+	offsetLine    int // distinguishes displayed lines that share an offset
+	isTableBorder bool
+}
+
+func (a lineAnchor) sameOffset(other lineAnchor) bool {
+	return a.blockIdx == other.blockIdx && a.textOffset == other.textOffset && a.isTableBorder == other.isTableBorder
 }
 
 type linkRegion struct {
@@ -21,10 +27,11 @@ type linkRegion struct {
 }
 
 type laidLine struct {
-	text        string
-	textOffset  int
-	visualWidth int
-	links       []linkRegion
+	text          string
+	textOffset    int
+	visualWidth   int
+	links         []linkRegion
+	isTableBorder bool
 }
 
 type layout struct {
@@ -64,6 +71,9 @@ func (l layout) lineForAnchor(target lineAnchor) int {
 			}
 			continue
 		}
+		if a.sameOffset(target) && a.offsetLine == target.offsetLine {
+			return i
+		}
 		if a.textOffset >= 0 && a.textOffset <= target.textOffset {
 			best = i
 		}
@@ -75,6 +85,16 @@ func (l layout) lineForAnchor(target lineAnchor) int {
 		return firstInBlock
 	}
 	return 0
+}
+
+func (l *layout) appendAnchor(anchor lineAnchor) {
+	if n := len(l.anchors); n > 0 {
+		previous := l.anchors[n-1]
+		if previous.sameOffset(anchor) {
+			anchor.offsetLine = previous.offsetLine + 1
+		}
+	}
+	l.anchors = append(l.anchors, anchor)
 }
 
 type styledSeg struct {
@@ -118,7 +138,7 @@ func buildLayout(doc document, width, maxWidth int, theme config.Theme) layout {
 	for i, b := range doc.blocks {
 		if i > 0 && !b.tight {
 			lay.lines = append(lay.lines, pal.emptyRow(width))
-			lay.anchors = append(lay.anchors, lineAnchor{blockIdx: i, textOffset: -1})
+			lay.appendAnchor(lineAnchor{blockIdx: i, textOffset: -1})
 			lay.links = append(lay.links, nil)
 		}
 		for _, ll := range layoutBlock(b, contentWidth, pal) {
@@ -130,7 +150,7 @@ func buildLayout(doc document, width, maxWidth int, theme config.Theme) layout {
 				lay.lines = append(lay.lines, line)
 				lay.links = append(lay.links, shiftLinkRegions(ll.links, leftMargin))
 			}
-			lay.anchors = append(lay.anchors, lineAnchor{blockIdx: i, textOffset: ll.textOffset})
+			lay.appendAnchor(lineAnchor{blockIdx: i, textOffset: ll.textOffset, isTableBorder: ll.isTableBorder})
 		}
 	}
 	return lay
@@ -245,12 +265,10 @@ func prefixForLine(firstPrefix, contPrefix string, first bool) string {
 func prefixLaidLines(firstPrefix, contPrefix string, prefixWidth int, wrapped []laidLine) []laidLine {
 	out := make([]laidLine, 0, len(wrapped))
 	for i, ll := range wrapped {
-		out = append(out, laidLine{
-			text:        prefixForLine(firstPrefix, contPrefix, i == 0) + ll.text,
-			textOffset:  ll.textOffset,
-			visualWidth: prefixWidth + ll.visualWidth,
-			links:       shiftLinkRegions(ll.links, prefixWidth),
-		})
+		ll.text = prefixForLine(firstPrefix, contPrefix, i == 0) + ll.text
+		ll.visualWidth += prefixWidth
+		ll.links = shiftLinkRegions(ll.links, prefixWidth)
+		out = append(out, ll)
 	}
 	return out
 }
