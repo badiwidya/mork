@@ -840,27 +840,34 @@ func TestRunHotReload(t *testing.T) {
 			if cmd == nil {
 				t.Fatal("Init() = nil, want reload wait command")
 			}
-			batch, ok := cmd().(tea.BatchMsg)
-			if !ok || len(batch) != 2 || batch[1]() != tea.RequestImageSupport() {
-				t.Fatal("Init() should batch the watcher and terminal image support request")
-			}
-			msgCh := make(chan tea.Msg, 1)
+			t.Cleanup(func() { model.Update(keyPress('q')) })
+			msgCh := make(chan tea.Msg, 2)
 			go func() {
-				msgCh <- batch[0]()
+				msg := cmd()
+				if batch, ok := msg.(tea.BatchMsg); ok {
+					for _, task := range batch {
+						go func() { msgCh <- task() }()
+					}
+				} else {
+					msgCh <- msg
+				}
 			}()
 
 			if err := os.WriteFile(path, []byte("# V2\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
 
+			timeout := time.After(5 * time.Second)
 			var msg tea.Msg
-			select {
-			case msg = <-msgCh:
-			case <-time.After(5 * time.Second):
-				t.Fatal("timed out waiting for hot reload")
-			}
-			if msg == nil {
-				t.Fatal("reload cmd() = nil, want reload message")
+			for msg == nil {
+				select {
+				case next := <-msgCh:
+					if next != tea.RequestImageSupport() {
+						msg = next
+					}
+				case <-timeout:
+					t.Fatal("timed out waiting for hot reload")
+				}
 			}
 
 			updated, next := model.Update(msg)

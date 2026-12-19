@@ -54,6 +54,8 @@ func (s *htmlState) activeDest(base string) string {
 
 func (s *htmlState) push(tag atom.Atom, href string) {
 	switch tag {
+	case atom.Table:
+		s.stack = append(s.stack, htmlFrame{tag: tag})
 	case atom.Script, atom.Style:
 		s.stack = append(s.stack, htmlFrame{tag: tag, skip: true})
 	case atom.Strong, atom.B, atom.Summary:
@@ -148,16 +150,27 @@ func (s *htmlState) applyStartTag(
 	case tag == atom.Br:
 		return tag, inlineSpan{hardBreak: true}, true
 	case tag == atom.Img:
-		return tag, makeHTMLImageSpan(src, alt, s.activeStyle(baseStyle), s.activeDest(baseDest)), true
+		cleanAlt := strings.Join(strings.Fields(sanitize.Text(alt)), " ")
+		span := makeImageSpan(strings.TrimSpace(src), cleanAlt, s.activeStyle(baseStyle), s.activeDest(baseDest))
+		span.imageSrc = src
+		return tag, s.markImageContext(span), true
 	case tt == html.StartTagToken:
 		s.push(tag, href)
 	}
 	return tag, inlineSpan{}, false
 }
 
-func makeHTMLImageSpan(src, alt string, st inlineStyle, outerDest string) inlineSpan {
-	cleanAlt := strings.Join(strings.Fields(sanitize.Text(alt)), " ")
-	return makeImageSpan(strings.TrimSpace(src), cleanAlt, st, outerDest)
+func (s *htmlState) markImageContext(span inlineSpan) inlineSpan {
+	for _, frame := range s.stack {
+		switch frame.tag {
+		case atom.A:
+			span.imageLinked = true
+		case atom.Table:
+			span.imageInTable = true
+		default:
+		}
+	}
+	return span
 }
 
 func isHTMLBlockTag(tag atom.Atom) bool {

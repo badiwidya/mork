@@ -42,6 +42,7 @@ type decodedImage struct {
 	img   image.Image
 	key   string
 	bytes int64
+	dest  string
 }
 
 func localImageRelPath(baseDir, src string) (string, bool) {
@@ -60,8 +61,8 @@ func localImageRelPath(baseDir, src string) (string, bool) {
 	return rel, filepath.IsLocal(rel)
 }
 
-func loadEligibleInlineImage(baseDir, src string, budget int64) *decodedImage {
-	rel, ok := localImageRelPath(baseDir, src)
+func loadEligibleInlineImage(baseDir string, span inlineSpan, budget int64) *decodedImage {
+	rel, ok := localImageRelPath(baseDir, span.imageSrc)
 	if !ok || budget <= 0 {
 		return nil
 	}
@@ -95,7 +96,7 @@ func loadEligibleInlineImage(baseDir, src string, budget int64) *decodedImage {
 		return nil
 	}
 	sum := sha256.Sum256(data)
-	return &decodedImage{img: img, key: rel + ":" + hex.EncodeToString(sum[:8]), bytes: size}
+	return &decodedImage{img: img, key: rel + ":" + hex.EncodeToString(sum[:8]), bytes: size, dest: span.dest}
 }
 
 func readImageFile(baseDir, rel string) []byte {
@@ -133,7 +134,7 @@ func (b block) standaloneImage() (inlineSpan, bool) {
 		if span.imageSrc == "" && !span.hardBreak && strings.TrimSpace(span.text) == "" {
 			continue
 		}
-		if found.imageSrc != "" || span.imageSrc == "" || span.imageLinked {
+		if found.imageSrc != "" || span.imageSrc == "" || span.imageLinked || span.imageInTable {
 			return inlineSpan{}, false
 		}
 		found = span
@@ -198,7 +199,7 @@ func (s *Session) resolveImages() {
 	remaining := int64(maxDocumentImageBytes)
 	for i, b := range s.doc.blocks {
 		if span, ok := b.standaloneImage(); ok {
-			if img := loadEligibleInlineImage(s.baseDir, span.imageSrc, remaining); img != nil {
+			if img := loadEligibleInlineImage(s.baseDir, span, remaining); img != nil {
 				if s.inlineImages == nil {
 					s.inlineImages = make(map[int]*decodedImage)
 				}

@@ -414,11 +414,8 @@ func (s *Session) Resize(width, height int) {
 	if panelW, _, _ := tocLayoutWidths(s.width); s.tocOpen && panelW <= 0 {
 		s.tocOpen = false
 	}
-	vpW := s.viewportWidth()
-	if vpW == 0 {
-		s.layout = layout{}
-	} else if vpW != s.layout.width || s.maxWidth != s.layout.maxWidth || s.theme != s.layout.theme {
-		s.layout = buildLayout(s.doc, vpW, s.maxWidth, s.theme, s.imageCell, s.inlineImages)
+	if s.viewportWidth() != s.layout.width || s.maxWidth != s.layout.maxWidth || s.theme != s.layout.theme {
+		s.rebuildLayout()
 	}
 	s.restoreOffset()
 	s.clampTOCState()

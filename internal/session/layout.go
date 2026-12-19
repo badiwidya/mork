@@ -36,6 +36,11 @@ type laidLine struct {
 	isTableBorder bool
 }
 
+type laidImage struct {
+	placement InlineImage
+	dest      string
+}
+
 type layout struct {
 	width         int
 	maxWidth      int
@@ -148,13 +153,16 @@ func buildLayout(doc document, width, maxWidth int, theme config.Theme, cell ima
 			lay.search = append(lay.search, nil)
 		}
 		start := len(lay.lines)
-		var placed *InlineImage
+		var placed *laidImage
 		if decoded := images[i]; decoded != nil {
-			placed = &InlineImage{Image: decoded.img, Key: decoded.key, X: leftMargin, Y: start}
+			placed = &laidImage{
+				placement: InlineImage{Image: decoded.img, Key: decoded.key, X: leftMargin, Y: start},
+				dest:      decoded.dest,
+			}
 		}
 		lines := layoutBlock(b, contentWidth, pal, si, placed, cell)
 		if placed != nil {
-			lay.images = append(lay.images, *placed)
+			lay.images = append(lay.images, placed.placement)
 		}
 		for _, ll := range lines {
 			lay.appendLine(i, ll, pal, margin, emptyRow)
@@ -184,7 +192,7 @@ func renderLayoutLine(line laidLine, pal palette, margin string, width int) stri
 	return pal.padSurfaceLine(margin+line.text, len(margin)+line.visualWidth, width)
 }
 
-func layoutBlock(b block, width int, pal palette, si *searchIndex, img *InlineImage, cell image.Point) []laidLine {
+func layoutBlock(b block, width int, pal palette, si *searchIndex, img *laidImage, cell image.Point) []laidLine {
 	quotePfx, barWidth := layoutQuoteBars(b.quoteBars, (width-1)/2, pal)
 	afterQuote := width - barWidth
 
@@ -204,13 +212,13 @@ func layoutBlock(b block, width int, pal palette, si *searchIndex, img *InlineIm
 		b.listPrefixW = 0
 		lines := prefixLaidLines(quotePfx, quotePfx, barWidth, marker)
 		if img != nil {
-			img.Y += len(lines)
+			img.placement.Y += len(lines)
 		}
 		return append(lines, layoutBlock(b, width, pal, si, img, cell)...)
 	}
 
 	if img != nil {
-		rows := layoutImageRows(b, img, availWidth, totalPrefixW, cell)
+		rows := layoutImageRows(img, availWidth, totalPrefixW, cell)
 		return prefixLaidLines(firstPrefix, contPrefix, totalPrefixW, rows)
 	}
 
@@ -251,13 +259,13 @@ func layoutBlock(b block, width int, pal palette, si *searchIndex, img *InlineIm
 	}
 }
 
-func layoutImageRows(b block, img *InlineImage, width, prefixWidth int, cell image.Point) []laidLine {
-	img.Width, img.Height = imageBoxCells(img.Image.Bounds(), width, cell)
-	img.X += prefixWidth
-	span, _ := b.standaloneImage()
-	rows := make([]laidLine, img.Height)
+func layoutImageRows(img *laidImage, width, prefixWidth int, cell image.Point) []laidLine {
+	box := &img.placement
+	box.Width, box.Height = imageBoxCells(box.Image.Bounds(), width, cell)
+	box.X += prefixWidth
+	rows := make([]laidLine, box.Height)
 	for i := range rows {
-		rows[i].links = []linkRegion{{endCol: img.Width, dest: span.dest}}
+		rows[i].links = []linkRegion{{endCol: box.Width, dest: img.dest}}
 	}
 	return rows
 }

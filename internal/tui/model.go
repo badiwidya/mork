@@ -2,9 +2,11 @@ package tui
 
 import (
 	"io"
+	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
+	uv "github.com/charmbracelet/ultraviolet"
 
 	"github.com/badiwidya/mdr/internal/config"
 	"github.com/badiwidya/mdr/internal/session"
@@ -37,8 +39,9 @@ type watchState struct {
 }
 
 type Model struct {
-	session *session.Session
-	watcher *watchState
+	session         *session.Session
+	watcher         *watchState
+	sixelAdvertised bool
 }
 
 func NewModel(s *session.Session, opts ...Option) Model {
@@ -122,8 +125,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.session.Reload(msg.Content)
 		}
 		return m, waitReloadCmd(m.watcher.gen, m.watcher.reloads)
+	case uv.PrimaryDeviceAttributesEvent:
+		// Bubble Tea reports the forced protocol even if the terminal did not advertise it.
+		m.sixelAdvertised = slices.Contains(msg, 4)
+		return m, nil
 	case tea.ImageSupportMsg:
-		m.session.SetTerminalImageSupport(imageProtocolSupported(m.session.ImageMode(), msg.Protocol), msg.CellWidth, msg.CellHeight)
+		m.session.SetTerminalImageSupport(m.imageProtocolSupported(msg.Protocol), msg.CellWidth, msg.CellHeight)
 		return m, nil
 	case tea.WindowSizeMsg:
 		m.session.Resize(msg.Width, msg.Height)
@@ -150,12 +157,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 }
 
-func imageProtocolSupported(mode config.ImageMode, protocol tea.ImageProtocol) bool {
-	switch mode {
+func (m Model) imageProtocolSupported(protocol tea.ImageProtocol) bool {
+	switch m.session.ImageMode() {
 	case config.ImageModeAuto:
 		return protocol == tea.ImageProtocolKitty || protocol == tea.ImageProtocolSixel || protocol == tea.ImageProtocolITerm2
 	case config.ImageModeSixel:
-		return protocol == tea.ImageProtocolSixel
+		return protocol == tea.ImageProtocolSixel && m.sixelAdvertised
 	default:
 		return false
 	}

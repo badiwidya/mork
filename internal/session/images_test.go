@@ -436,6 +436,10 @@ func TestInlineImagesKeepIneligiblePlaceholders(t *testing.T) {
 
 [![Same destination](a.png)](a.png)
 
+<table><tr><td><img src="a.png" alt="HTML table"></td></tr></table>
+
+<a href=""><img src="a.png" alt="HTML anchor"></a>
+
 | Column |
 | ------ |
 | ![Table](a.png) |
@@ -457,7 +461,7 @@ func TestInlineImagesKeepIneligiblePlaceholders(t *testing.T) {
 	if len(s.VisibleImages()) != 0 {
 		t.Fatal("ineligible image rendered inline")
 	}
-	for _, label := range []string{"Mixed", "Wrapped", "Same destination", "Table", "Wide", "Large", "Corrupt", "Format", "Vector"} {
+	for _, label := range []string{"Mixed", "Wrapped", "Same destination", "HTML table", "HTML anchor", "Table", "Wide", "Large", "Corrupt", "Format", "Vector"} {
 		imageWantTextContains(t, s, "[image: "+label+"]")
 	}
 }

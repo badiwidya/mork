@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	uv "github.com/charmbracelet/ultraviolet"
 
 	"github.com/badiwidya/mdr/internal/config"
 	"github.com/badiwidya/mdr/internal/session"
@@ -199,16 +200,19 @@ func TestModelInlineImageProtocols(t *testing.T) {
 		name       string
 		mode       config.ImageMode
 		protocol   tea.ImageProtocol
+		attributes uv.PrimaryDeviceAttributesEvent
 		wantImages bool
 	}{
-		{"auto unresolved", config.ImageModeAuto, tea.ImageProtocolAuto, false},
-		{"auto half blocks", config.ImageModeAuto, tea.ImageProtocolHalfBlocks, false},
-		{"auto sixel", config.ImageModeAuto, tea.ImageProtocolSixel, true},
-		{"auto kitty", config.ImageModeAuto, tea.ImageProtocolKitty, true},
-		{"auto iterm", config.ImageModeAuto, tea.ImageProtocolITerm2, true},
-		{"forced sixel", config.ImageModeSixel, tea.ImageProtocolSixel, true},
-		{"forced sixel half blocks", config.ImageModeSixel, tea.ImageProtocolHalfBlocks, false},
-		{"never", config.ImageModeNever, tea.ImageProtocolSixel, false},
+		{"auto unresolved", config.ImageModeAuto, tea.ImageProtocolAuto, nil, false},
+		{"auto half blocks", config.ImageModeAuto, tea.ImageProtocolHalfBlocks, nil, false},
+		{"auto sixel", config.ImageModeAuto, tea.ImageProtocolSixel, nil, true},
+		{"auto kitty", config.ImageModeAuto, tea.ImageProtocolKitty, nil, true},
+		{"auto iterm", config.ImageModeAuto, tea.ImageProtocolITerm2, nil, true},
+		{"forced sixel", config.ImageModeSixel, tea.ImageProtocolSixel, uv.PrimaryDeviceAttributesEvent{62, 4}, true},
+		{"forced sixel unsupported", config.ImageModeSixel, tea.ImageProtocolSixel, uv.PrimaryDeviceAttributesEvent{62, 22}, false},
+		{"forced sixel no reply", config.ImageModeSixel, tea.ImageProtocolSixel, nil, false},
+		{"forced sixel half blocks", config.ImageModeSixel, tea.ImageProtocolHalfBlocks, nil, false},
+		{"never", config.ImageModeNever, tea.ImageProtocolSixel, nil, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -226,6 +230,9 @@ func TestModelInlineImageProtocols(t *testing.T) {
 			}
 
 			m = updateNoCmd(t, m, tea.WindowSizeMsg{Width: 40, Height: 10})
+			if tt.attributes != nil {
+				m = updateNoCmd(t, m, tt.attributes)
+			}
 			m = updateNoCmd(t, m, tea.ImageSupportMsg{Protocol: tt.protocol, CellWidth: 10, CellHeight: 20})
 			view := m.View()
 			if !tt.wantImages {

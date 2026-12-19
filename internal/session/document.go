@@ -33,13 +33,14 @@ const (
 )
 
 type inlineSpan struct {
-	text        string
-	dest        string
-	imageSrc    string // original source of an image placeholder
-	imageLinked bool
-	imageLabel  string // sanitized alt text or filename fallback
-	style       inlineStyle
-	hardBreak   bool
+	text         string
+	dest         string
+	imageSrc     string // original source of an image placeholder
+	imageLinked  bool
+	imageInTable bool
+	imageLabel   string // sanitized alt text or filename fallback
+	style        inlineStyle
+	hardBreak    bool
 }
 
 type block struct {
@@ -547,7 +548,8 @@ func (e *inlineExtractor) appendAutoLink(n *ast.AutoLink, st inlineStyle) {
 
 func (e *inlineExtractor) appendImage(n *ast.Image, st inlineStyle, outerDest string) {
 	imgSrc := string(n.Destination)
-	e.spans = append(e.spans, makeImageSpan(imgSrc, e.imageAltText(n), st, outerDest))
+	span := makeImageSpan(imgSrc, e.imageAltText(n), st, outerDest)
+	e.spans = append(e.spans, e.html.markImageContext(span))
 }
 
 func makeImageSpan(imgSrc, alt string, st inlineStyle, outerDest string) inlineSpan {
