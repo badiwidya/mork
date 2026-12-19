@@ -95,7 +95,7 @@ func boldSpans(spans []inlineSpan) []inlineSpan {
 	return out
 }
 
-func layoutTable(t *tableData, availWidth int, pal palette) []laidLine {
+func layoutTable(t *tableData, availWidth int, pal palette, si *searchIndex) []laidLine {
 	naturalW, minColW := tableColumnWidths(t)
 	budget := availWidth - (3*len(t.headers) + 1)
 	minTotal := 0
@@ -103,15 +103,15 @@ func layoutTable(t *tableData, availWidth int, pal palette) []laidLine {
 		minTotal += w
 	}
 	if budget < minTotal {
-		return layoutTableVertical(t, availWidth, pal)
+		return layoutTableVertical(t, availWidth, pal, si)
 	}
-	return layoutTableTabular(t, distributeColWidths(naturalW, minColW, budget), pal)
+	return layoutTableTabular(t, distributeColWidths(naturalW, minColW, budget), pal, si)
 }
 
-func layoutTableVertical(t *tableData, availWidth int, pal palette) []laidLine {
+func layoutTableVertical(t *tableData, availWidth int, pal palette, si *searchIndex) []laidLine {
 	offsets := tableOffsets(t)
 	if len(t.rows) == 0 {
-		return layoutTableHeaderOnly(t, availWidth, offsets, pal)
+		return layoutTableHeaderOnly(t, availWidth, offsets, pal, si)
 	}
 	var out []laidLine
 	for r, row := range t.rows {
@@ -124,17 +124,17 @@ func layoutTableVertical(t *tableData, availWidth int, pal palette) []laidLine {
 				isTableBorder: true,
 			})
 		}
-		out = append(out, layoutVerticalRow(t.headers, row, availWidth, base, nextBase, pal)...)
+		out = append(out, layoutVerticalRow(t.headers, row, availWidth, base, nextBase, pal, si)...)
 	}
 	return out
 }
 
-func layoutTableHeaderOnly(t *tableData, availWidth int, offsets []int, pal palette) []laidLine {
+func layoutTableHeaderOnly(t *tableData, availWidth int, offsets []int, pal palette, si *searchIndex) []laidLine {
 	var out []laidLine
 	lineIdx := 0
 	base, nextBase := offsets[0], offsets[1]
 	for _, header := range t.headers {
-		for _, ll := range wrapSpans(boldSpans(header), availWidth, 0, pal) {
+		for _, ll := range wrapSpans(boldSpans(header), availWidth, 0, pal, si) {
 			ll.textOffset = rowLineOffset(base, lineIdx, nextBase)
 			lineIdx++
 			out = append(out, ll)
@@ -143,11 +143,11 @@ func layoutTableHeaderOnly(t *tableData, availWidth int, offsets []int, pal pale
 	return out
 }
 
-func layoutVerticalRow(headers, row [][]inlineSpan, width, base, nextBase int, pal palette) []laidLine {
+func layoutVerticalRow(headers, row [][]inlineSpan, width, base, nextBase int, pal palette, si *searchIndex) []laidLine {
 	var out []laidLine
 	lineIdx := 0
 	for c, value := range row {
-		for _, ll := range wrapSpans(verticalRowSpans(headers, c, value), width, 0, pal) {
+		for _, ll := range wrapSpans(verticalRowSpans(headers, c, value), width, 0, pal, si) {
 			ll.textOffset = rowLineOffset(base, lineIdx, nextBase)
 			lineIdx++
 			out = append(out, ll)
@@ -245,21 +245,21 @@ func distributeColWidths(naturalW, minColW []int, budget int) []int {
 	return widths
 }
 
-func layoutTableTabular(t *tableData, colWidths []int, pal palette) []laidLine {
+func layoutTableTabular(t *tableData, colWidths []int, pal palette, si *searchIndex) []laidLine {
 	renderer := newTableRenderer(t, colWidths, pal)
 	offsets := tableOffsets(t)
 	n := len(t.headers)
 
 	headerCells := make([][]laidLine, n)
 	for c := range n {
-		headerCells[c] = wrapTableCell(boldSpans(t.headers[c]), colWidths[c], pal)
+		headerCells[c] = wrapTableCell(boldSpans(t.headers[c]), colWidths[c], pal, si)
 	}
 	bodyCells := make([][][]laidLine, len(t.rows))
 	hasWrappedBodyRow := false
 	for ri, row := range t.rows {
 		cells := make([][]laidLine, n)
 		for c := range n {
-			cells[c] = wrapTableCell(row[c], colWidths[c], pal)
+			cells[c] = wrapTableCell(row[c], colWidths[c], pal, si)
 		}
 		bodyCells[ri] = cells
 		if wrappedCellsHeight(cells) > 1 {
@@ -325,6 +325,7 @@ func (r tableRenderer) rowLines(cells [][]laidLine, height, base, nextBase int) 
 	for lineIdx := range height {
 		var b strings.Builder
 		var links []linkRegion
+		var search []searchFrag
 		colStart := 1
 		b.WriteString(r.border("│"))
 		for c := range r.colWidths {
@@ -339,7 +340,9 @@ func (r tableRenderer) rowLines(cells [][]laidLine, height, base, nextBase int) 
 			b.WriteString(strings.Repeat(" ", rightPad))
 			b.WriteString(" ")
 			b.WriteString(r.border("│"))
-			links = append(links, shiftLinkRegions(cellLine.links, colStart+1+leftPad)...)
+			shift := colStart + 1 + leftPad
+			links = append(links, shiftLinkRegions(cellLine.links, shift)...)
+			search = append(search, shiftSearchFrags(cellLine.search, shift)...)
 			colStart += r.colWidths[c] + 3
 		}
 		out = append(out, laidLine{
@@ -347,6 +350,7 @@ func (r tableRenderer) rowLines(cells [][]laidLine, height, base, nextBase int) 
 			textOffset:  rowLineOffset(base, lineIdx, nextBase),
 			visualWidth: r.width,
 			links:       links,
+			search:      search,
 		})
 	}
 	return out
@@ -367,8 +371,8 @@ func (r tableRenderer) cellPadding(col, contentWidth int) (int, int) {
 	}
 }
 
-func wrapTableCell(spans []inlineSpan, width int, pal palette) []laidLine {
-	lines := wrapSpans(spans, width, 0, pal)
+func wrapTableCell(spans []inlineSpan, width int, pal palette, si *searchIndex) []laidLine {
+	lines := wrapSpans(spans, width, 0, pal, si)
 	if len(lines) == 0 {
 		return []laidLine{{text: "", visualWidth: 0}}
 	}

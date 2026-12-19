@@ -31,16 +31,19 @@ type laidLine struct {
 	textOffset    int
 	visualWidth   int
 	links         []linkRegion
+	search        []searchFrag
 	isTableBorder bool
 }
 
 type layout struct {
-	width    int
-	maxWidth int
-	theme    config.Theme
-	lines    []string
-	anchors  []lineAnchor
-	links    [][]linkRegion
+	width         int
+	maxWidth      int
+	theme         config.Theme
+	lines         []string
+	anchors       []lineAnchor
+	links         [][]linkRegion
+	search        [][]searchFrag
+	searchStreams []string
 }
 
 func (l layout) linkAt(lineIdx, col int) (string, bool) {
@@ -134,29 +137,34 @@ func buildLayout(doc document, width, maxWidth int, theme config.Theme) layout {
 	leftMargin := (width - contentWidth) / 2
 	margin := strings.Repeat(" ", leftMargin)
 
+	si := &searchIndex{}
 	lay := layout{width: width, maxWidth: maxWidth, theme: theme}
 	for i, b := range doc.blocks {
 		if i > 0 && !b.tight {
 			lay.lines = append(lay.lines, pal.emptyRow(width))
 			lay.appendAnchor(lineAnchor{blockIdx: i, textOffset: -1})
 			lay.links = append(lay.links, nil)
+			lay.search = append(lay.search, nil)
 		}
-		for _, ll := range layoutBlock(b, contentWidth, pal) {
+		for _, ll := range layoutBlock(b, contentWidth, pal, si) {
 			if ll.text == "" {
 				lay.lines = append(lay.lines, pal.emptyRow(width))
 				lay.links = append(lay.links, nil)
+				lay.search = append(lay.search, nil)
 			} else {
 				line := pal.padSurfaceLine(margin+ll.text, leftMargin+ll.visualWidth, width)
 				lay.lines = append(lay.lines, line)
 				lay.links = append(lay.links, shiftLinkRegions(ll.links, leftMargin))
+				lay.search = append(lay.search, shiftSearchFrags(ll.search, leftMargin))
 			}
 			lay.appendAnchor(lineAnchor{blockIdx: i, textOffset: ll.textOffset, isTableBorder: ll.isTableBorder})
 		}
 	}
+	lay.searchStreams = si.streams
 	return lay
 }
 
-func layoutBlock(b block, width int, pal palette) []laidLine {
+func layoutBlock(b block, width int, pal palette, si *searchIndex) []laidLine {
 	quotePfx, barWidth := layoutQuoteBars(b.quoteBars, (width-1)/2, pal)
 	afterQuote := width - barWidth
 
@@ -172,10 +180,10 @@ func layoutBlock(b block, width int, pal palette) []laidLine {
 		contPrefix = quotePfx + b.listContPrefix
 		totalPrefixW += b.listPrefixW
 	} else if label := b.footnoteLabel(); label != "" {
-		marker := wrapStyledRawLine(label, afterQuote, pal.sgr(pal.footnoteParam), pal)
+		marker := wrapStyledRawLine(label, afterQuote, pal.sgr(pal.footnoteParam), pal, si)
 		b.listPrefixW = 0
 		lines := prefixLaidLines(quotePfx, quotePfx, barWidth, marker)
-		return append(lines, layoutBlock(b, width, pal)...)
+		return append(lines, layoutBlock(b, width, pal, si)...)
 	}
 
 	switch b.kind {
@@ -184,7 +192,7 @@ func layoutBlock(b block, width int, pal palette) []laidLine {
 		if b.kind == blockHeading {
 			level = b.level
 		}
-		wrapped := wrapSpans(b.spans, availWidth, level, pal)
+		wrapped := wrapSpans(b.spans, availWidth, level, pal, si)
 		if len(wrapped) == 0 && b.listPrefixW > 0 {
 			// Keep the marker visible for empty items (e.g. a bare task box).
 			wrapped = []laidLine{{text: "", textOffset: 0}}
@@ -193,23 +201,23 @@ func layoutBlock(b block, width int, pal palette) []laidLine {
 	case blockAlertHeader:
 		kind := b.quoteBars.kind
 		sgr := pal.sgr("1", pal.alertParam(kind))
-		wrapped := wrapStyledRawLine(kind.title(), availWidth, sgr, pal)
+		wrapped := wrapStyledRawLine(kind.title(), availWidth, sgr, pal, si)
 		return prefixLaidLines(firstPrefix, contPrefix, totalPrefixW, wrapped)
 	case blockSeparator:
 		rule := pal.apply(pal.sgr(pal.ruleParam), strings.Repeat("─", availWidth))
 		return []laidLine{{text: firstPrefix + rule, textOffset: 0, visualWidth: totalPrefixW + availWidth}}
 	case blockRaw:
-		return layoutRawBlock(firstPrefix, contPrefix, totalPrefixW, b.rawLines, availWidth)
+		return layoutRawBlock(firstPrefix, contPrefix, totalPrefixW, b.rawLines, availWidth, si)
 	case blockTable:
 		if b.table == nil {
 			return nil
 		}
-		return prefixLaidLines(firstPrefix, contPrefix, totalPrefixW, layoutTable(b.table, availWidth, pal))
+		return prefixLaidLines(firstPrefix, contPrefix, totalPrefixW, layoutTable(b.table, availWidth, pal, si))
 	case blockCode:
 		if b.code == nil {
 			return nil
 		}
-		return prefixLaidLines(firstPrefix, contPrefix, totalPrefixW, layoutCodeBlock(b.code, availWidth, pal))
+		return prefixLaidLines(firstPrefix, contPrefix, totalPrefixW, layoutCodeBlock(b.code, availWidth, pal, si))
 	default:
 		return nil
 	}
@@ -247,8 +255,12 @@ func (b block) footnoteLabel() string {
 	return ""
 }
 
-func wrapStyledRawLine(line string, width int, sgr string, pal palette) []laidLine {
-	wrapped := wrapRawLine(line, width, 0)
+func wrapStyledRawLine(line string, width int, sgr string, pal palette, si *searchIndex) []laidLine {
+	streamIdx := -1
+	if line != "" {
+		streamIdx = si.addStream(line)
+	}
+	wrapped := wrapRawLine(line, width, 0, streamIdx, 0)
 	for i := range wrapped {
 		wrapped[i].text = pal.apply(sgr, wrapped[i].text)
 	}
@@ -268,6 +280,7 @@ func prefixLaidLines(firstPrefix, contPrefix string, prefixWidth int, wrapped []
 		ll.text = prefixForLine(firstPrefix, contPrefix, i == 0) + ll.text
 		ll.visualWidth += prefixWidth
 		ll.links = shiftLinkRegions(ll.links, prefixWidth)
+		ll.search = shiftSearchFrags(ll.search, prefixWidth)
 		out = append(out, ll)
 	}
 	return out
@@ -301,11 +314,15 @@ func collectLinkRegions(segs []styledSeg) []linkRegion {
 	return regions
 }
 
-func layoutRawBlock(firstPrefix, contPrefix string, prefixWidth int, rawLines []string, availWidth int) []laidLine {
+func layoutRawBlock(firstPrefix, contPrefix string, prefixWidth int, rawLines []string, availWidth int, si *searchIndex) []laidLine {
 	var out []laidLine
+	streamIdx := -1
+	if len(rawLines) > 0 && (len(rawLines) != 1 || rawLines[0] != "") {
+		streamIdx = si.addStream(strings.Join(rawLines, "\n"))
+	}
 	offset := 0
 	for _, raw := range rawLines {
-		for _, ll := range wrapRawLine(raw, availWidth, offset) {
+		for _, ll := range wrapRawLine(raw, availWidth, offset, streamIdx, offset) {
 			prefix := prefixForLine(firstPrefix, contPrefix, len(out) == 0)
 			text := ll.text
 			visualWidth := ll.visualWidth
@@ -313,14 +330,19 @@ func layoutRawBlock(firstPrefix, contPrefix string, prefixWidth int, rawLines []
 				text = prefix + text
 				visualWidth += prefixWidth
 			}
-			out = append(out, laidLine{text: text, textOffset: ll.textOffset, visualWidth: visualWidth})
+			out = append(out, laidLine{
+				text:        text,
+				textOffset:  ll.textOffset,
+				visualWidth: visualWidth,
+				search:      shiftSearchFrags(ll.search, prefixWidth),
+			})
 		}
 		offset += len(raw) + 1
 	}
 	return out
 }
 
-func wrapRawLine(line string, width, baseOffset int) []laidLine {
+func wrapRawLine(line string, width, baseOffset, streamIdx, searchOffset int) []laidLine {
 	if line == "" {
 		return []laidLine{{text: "", textOffset: baseOffset}}
 	}
@@ -329,31 +351,48 @@ func wrapRawLine(line string, width, baseOffset int) []laidLine {
 	curW := 0
 	pos := baseOffset
 	chunkOffset := pos
+	chunkSearch := searchOffset
 	state := -1
 	rem := line
+	flush := func() {
+		text := b.String()
+		chunks = append(chunks, laidLine{
+			text:        text,
+			textOffset:  chunkOffset,
+			visualWidth: curW,
+			search: appendSearchFrag(nil, searchFrag{
+				streamIdx: streamIdx,
+				startByte: chunkSearch,
+				endByte:   chunkSearch + len(text),
+				startCol:  0,
+				endCol:    curW,
+			}),
+		})
+		b.Reset()
+		curW = 0
+	}
 	for rem != "" {
 		cluster, rest, w, newState := uniseg.FirstGraphemeClusterInString(rem, state)
 		state = newState
 		if curW > 0 && curW+w > width {
-			chunks = append(chunks, laidLine{text: b.String(), textOffset: chunkOffset, visualWidth: curW})
-			b.Reset()
-			curW = 0
+			flush()
 			chunkOffset = pos
+			chunkSearch = searchOffset + (pos - baseOffset)
 		}
 		b.WriteString(cluster)
 		curW += w
 		pos += len(cluster)
 		rem = rest
 	}
-	chunks = append(chunks, laidLine{text: b.String(), textOffset: chunkOffset, visualWidth: curW})
+	flush()
 	return chunks
 }
 
-func wrapSpans(spans []inlineSpan, availWidth, headingLevel int, pal palette) []laidLine {
+func wrapSpans(spans []inlineSpan, availWidth, headingLevel int, pal palette, si *searchIndex) []laidLine {
 	if availWidth <= 0 {
 		return nil
 	}
-	return wrapTokens(tokenizeSpans(spans, headingLevel, pal), availWidth, pal)
+	return wrapTokens(tokenizeSpans(spans, headingLevel, pal), availWidth, pal, si)
 }
 
 type tokenizer struct {
@@ -415,9 +454,37 @@ type wrapState struct {
 	availWidth   int
 	lines        []laidLine
 	cur          []styledSeg
+	curSearch    []searchFrag
 	curWidth     int
 	pendingSpace *styledSeg
 	pal          palette
+	searchIdx    *searchIndex
+	streamIdx    int
+	streamBuf    strings.Builder
+}
+
+func (s *wrapState) appendSearchText(text string, startCol, width int) {
+	if s.streamIdx < 0 || text == "" {
+		return
+	}
+	startByte := s.streamBuf.Len()
+	s.streamBuf.WriteString(text)
+	if width <= 0 {
+		return
+	}
+	s.curSearch = appendSearchFrag(s.curSearch, searchFrag{
+		streamIdx: s.streamIdx,
+		startByte: startByte,
+		endByte:   s.streamBuf.Len(),
+		startCol:  startCol,
+		endCol:    startCol + width,
+	})
+}
+
+func (s *wrapState) flushPendingStreamSpace() {
+	if s.pendingSpace != nil && s.curWidth > 0 && s.streamIdx >= 0 {
+		s.streamBuf.WriteString(s.pendingSpace.text)
+	}
 }
 
 func (s *wrapState) flushLine(fallbackOffset int) {
@@ -425,8 +492,14 @@ func (s *wrapState) flushLine(fallbackOffset int) {
 	if len(s.cur) > 0 {
 		lineOffset = s.cur[0].offset
 	}
-	s.lines = append(s.lines, laidLine{text: renderLine(s.cur, s.pal), textOffset: lineOffset, visualWidth: s.curWidth, links: collectLinkRegions(s.cur)})
-	s.cur, s.curWidth, s.pendingSpace = nil, 0, nil
+	s.lines = append(s.lines, laidLine{
+		text:        renderLine(s.cur, s.pal),
+		textOffset:  lineOffset,
+		visualWidth: s.curWidth,
+		links:       collectLinkRegions(s.cur),
+		search:      s.curSearch,
+	})
+	s.cur, s.curSearch, s.curWidth, s.pendingSpace = nil, nil, 0, nil
 }
 
 func (s *wrapState) addSpace(tok wrapToken) {
@@ -453,24 +526,38 @@ func (s *wrapState) addWord(segs []styledSeg) {
 	}
 }
 
+func (s *wrapState) appendSearchSegs(segs []styledSeg, startCol int) {
+	col := startCol
+	for _, seg := range segs {
+		w := uniseg.StringWidth(seg.text)
+		s.appendSearchText(seg.text, col, w)
+		col += w
+	}
+}
+
 func (s *wrapState) appendFits(segs []styledSeg, spaceW, wordW int) {
 	if spaceW == 1 && s.pendingSpace != nil {
+		s.appendSearchText(s.pendingSpace.text, s.curWidth, 1)
 		s.cur = append(s.cur, *s.pendingSpace)
 		s.curWidth++
 	}
+	s.appendSearchSegs(segs, s.curWidth)
 	s.cur = append(s.cur, segs...)
 	s.curWidth += wordW
 	s.pendingSpace = nil
 }
 
 func (s *wrapState) appendFresh(segs []styledSeg, wordW int) {
+	s.flushPendingStreamSpace()
 	s.flushLine(0)
+	s.appendSearchSegs(segs, 0)
 	s.cur = slices.Clone(segs)
 	s.curWidth = wordW
 }
 
 func (s *wrapState) appendOversized(segs []styledSeg) {
 	if s.curWidth > 0 {
+		s.flushPendingStreamSpace()
 		s.flushLine(0)
 	}
 	s.pendingSpace = nil
@@ -484,6 +571,7 @@ func (s *wrapState) appendOversized(segs []styledSeg) {
 			if s.curWidth > 0 && s.curWidth+w > s.availWidth {
 				s.flushLine(pos)
 			}
+			s.appendSearchText(cluster, s.curWidth, w)
 			s.cur = append(s.cur, styledSeg{text: cluster, sgrOpen: seg.sgrOpen, dest: seg.dest, offset: pos})
 			s.curWidth += w
 			pos += len(cluster)
@@ -496,15 +584,25 @@ func (s *wrapState) finish() []laidLine {
 	if len(s.cur) > 0 {
 		s.flushLine(0)
 	}
+	if s.streamIdx >= 0 {
+		s.searchIdx.setStream(s.streamIdx, s.streamBuf.String())
+	}
 	return s.lines
 }
 
-func wrapTokens(tokens []wrapToken, availWidth int, pal palette) []laidLine {
-	state := &wrapState{availWidth: availWidth, pal: pal}
+func wrapTokens(tokens []wrapToken, availWidth int, pal palette, si *searchIndex) []laidLine {
+	streamIdx := -1
+	if len(tokens) > 0 {
+		streamIdx = si.addStream("")
+	}
+	state := &wrapState{availWidth: availWidth, pal: pal, searchIdx: si, streamIdx: streamIdx}
 	for _, tok := range tokens {
 		switch tok.kind {
 		case tokBreak:
 			state.flushLine(tok.offset)
+			if state.streamIdx >= 0 {
+				state.streamBuf.WriteByte('\n')
+			}
 		case tokSpace:
 			state.addSpace(tok)
 		case tokWord:

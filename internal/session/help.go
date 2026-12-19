@@ -16,6 +16,7 @@ var helpEntries = []string{
 	"  t                     Toggle table of contents",
 	"  ?                     Open this help",
 	"  q / Esc               Close help or contents (q quits while reading)",
+	"  /, n / N              Search text, next / previous match",
 }
 
 func helpLines(width, height int, pal palette) []string {

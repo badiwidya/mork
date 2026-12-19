@@ -223,6 +223,7 @@ func (s *Session) toggleTOC(open bool) {
 	s.pendingKey = ""
 	s.rebuildLayout()
 	s.restoreOffset()
+	s.syncSearchAfterLayout()
 	if open {
 		s.syncTOCCursorToViewport()
 	}

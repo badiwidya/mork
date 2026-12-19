@@ -49,6 +49,7 @@ type Session struct {
 	tocScroll     int
 	hasAnchor     bool
 	snapshot      bool
+	search        searchState
 }
 
 func New(content []byte, width, height int) *Session {
@@ -69,6 +70,7 @@ func (s *Session) SetTheme(theme config.Theme) {
 	}
 	s.theme = theme
 	s.rebuildLayout()
+	s.syncSearchAfterLayout()
 }
 
 func (s *Session) SetMaxWidth(maxWidth int) {
@@ -79,6 +81,7 @@ func (s *Session) SetMaxWidth(maxWidth int) {
 	s.maxWidth = max(0, maxWidth)
 	s.rebuildLayout()
 	s.restoreOffset()
+	s.syncSearchAfterLayout()
 }
 
 func (s *Session) StatusBarStyle() (string, string) {
@@ -102,6 +105,7 @@ func (s *Session) SetBaseDir(dir string) {
 	}
 	s.rebuildLayout()
 	s.clampOffset()
+	s.syncSearchAfterLayout()
 }
 
 func (s *Session) SetFilePath(path string) {
@@ -222,6 +226,7 @@ func (s *Session) pushVisit(next visit) {
 	s.visitIndex++
 	s.restoreVisit(next, next.doc)
 	s.pendingKey = ""
+	s.clearSearch()
 	s.feedback = ""
 }
 
@@ -349,6 +354,7 @@ func (s *Session) moveTo(target int) {
 	doc, err := v.loadDocument()
 	s.restoreVisit(v, doc)
 	s.pendingKey = ""
+	s.clearSearch()
 	s.feedback = ""
 	if err != nil {
 		s.ReloadFailed(err)
@@ -370,11 +376,14 @@ func (s *Session) Reload(content []byte) {
 	if s.snapshot {
 		return
 	}
-	s.restoreDocument(s.snapshotVisit(), parseDocument(content))
+	prev := s.snapshotVisit()
+	s.restoreDocument(prev, parseDocument(content))
 	if len(s.visits) > 0 {
 		s.saveCurrentVisit()
 	}
 	s.clampTOCState()
+	s.remapSearchStart(prev.doc)
+	s.syncSearchAfterLayout()
 }
 
 func (s *Session) ReloadFailed(err error) {
@@ -384,7 +393,7 @@ func (s *Session) ReloadFailed(err error) {
 	if err == nil {
 		return
 	}
-	if !s.helpOpen && s.pendingKey == "" {
+	if !s.helpOpen && s.pendingKey == "" && !s.search.active() {
 		s.feedback = ""
 	}
 	s.reloadWarning = "reload failed: " + sanitize.Diagnostic(err.Error())
@@ -408,6 +417,7 @@ func (s *Session) Resize(width, height int) {
 	}
 	s.restoreOffset()
 	s.clampTOCState()
+	s.syncSearchAfterLayout()
 }
 
 func (s *Session) ViewportHeight() int {
@@ -425,6 +435,9 @@ func (s *Session) VisibleLines() []string {
 	start := min(s.offset, len(s.layout.lines))
 	end := min(start+vh, len(s.layout.lines))
 	docLines := s.layout.lines[start:end]
+	if s.search.active() {
+		docLines = s.highlightVisibleLines(docLines, start)
+	}
 	if s.tocOpen {
 		panelW, _, vpW := tocLayoutWidths(s.width)
 		if panelW > 0 {
@@ -439,6 +452,9 @@ func (s *Session) VisibleLines() []string {
 			}.render(docLines)
 		}
 	}
+	if s.search.active() {
+		return docLines
+	}
 	return slices.Clone(docLines)
 }
 
@@ -446,13 +462,24 @@ func (s *Session) StatusLine() string {
 	if s.width <= 0 || s.height <= 0 {
 		return ""
 	}
-	return formatStatusLine(s.width, s.leftText(), s.progressText())
+	right := s.progressText()
+	if !s.helpOpen && s.pendingKey == "" {
+		if count := s.search.countText(); count != "" {
+			right = count + " " + right
+		}
+	}
+	return formatStatusLine(s.width, s.leftText(), right)
 }
 
 func (s *Session) leftText() string {
 	detail := s.feedback
-	if detail == "" {
-		detail = s.reloadWarning
+	if s.reloadWarning != "" {
+		switch {
+		case detail == "":
+			detail = s.reloadWarning
+		case s.search.active() && !s.helpOpen && s.pendingKey == "":
+			detail += " · " + s.reloadWarning
+		}
 	}
 	if s.docName != "" && detail != "" {
 		return s.docName + " · " + detail
@@ -526,13 +553,16 @@ func (s *Session) HandleKey(key string) bool {
 	if s.tocOpen {
 		return s.handleTOCKey(key)
 	}
+	if s.search.editing() {
+		return s.handleSearchKey(key)
+	}
 	return s.handleReadingKey(key)
 }
 
 func (s *Session) handleHelpKey(key string) bool {
 	if key == "q" || key == "esc" {
 		s.helpOpen = false
-		s.feedback = ""
+		s.feedback = s.search.statusText()
 	}
 	return false
 }
@@ -540,7 +570,7 @@ func (s *Session) handleHelpKey(key string) bool {
 func (s *Session) handleReadingKey(key string) bool {
 	if pending := s.pendingKey; pending != "" {
 		s.pendingKey = ""
-		s.feedback = ""
+		s.feedback = s.search.statusText()
 		switch {
 		case pending == "g" && key == "g":
 			s.setOffset(0)
@@ -575,6 +605,16 @@ func (s *Session) handleReadingKey(key string) bool {
 		s.feedback = "Help — q/Esc to close"
 	case "t":
 		s.toggleTOC(true)
+	case "/":
+		s.startSearch()
+	case "n":
+		s.stepSearch(1)
+	case "N":
+		s.stepSearch(-1)
+	case "esc":
+		if s.search.confirmed() {
+			s.clearSearch()
+		}
 	case "j":
 		s.scrollBy(1)
 	case "k":

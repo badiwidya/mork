@@ -25,6 +25,7 @@ type codeChunk struct {
 	text        string
 	textOffset  int
 	visualWidth int
+	search      []searchFrag
 	isCont      bool
 }
 
@@ -130,24 +131,32 @@ func codeTokenFG(tt chroma.TokenType, pal palette) string {
 	}
 }
 
-func layoutCodeBlock(c *codeData, availWidth int, pal palette) []laidLine {
+func layoutCodeBlock(c *codeData, availWidth int, pal palette, si *searchIndex) []laidLine {
 	out := make([]laidLine, 0, len(c.lines)+2)
-	out = append(out, codeTopBorder(c.language, availWidth, pal))
+	out = append(out, codeTopBorder(c.language, availWidth, pal, si))
 	frame := newCodeFrame(availWidth, pal)
 	highlighted := highlightCodeLines(c.language, c.lines)
+	streamIdx := -1
+	if len(c.lines) > 0 {
+		streamIdx = si.addStream(strings.Join(c.lines, "\n"))
+	}
 
 	offset := 1
+	searchOffset := 0
 	for i, line := range c.lines {
 		chunks := wrapCodeLine(
 			highlighted[i],
 			codeWrapLimits{first: frame.codeW, cont: frame.contW},
 			offset,
+			streamIdx,
+			searchOffset,
 			pal,
 		)
 		for _, chunk := range chunks {
 			out = append(out, frame.laidLine(chunk, availWidth, pal))
 		}
 		offset += len(line) + 1
+		searchOffset += len(line) + 1
 	}
 	bottom := strings.Repeat("─", availWidth)
 	if frame.borderW > 0 {
@@ -161,7 +170,7 @@ func layoutCodeBlock(c *codeData, availWidth int, pal palette) []laidLine {
 	return out
 }
 
-func codeTopBorder(language string, availWidth int, pal palette) laidLine {
+func codeTopBorder(language string, availWidth int, pal palette, si *searchIndex) laidLine {
 	rule := func(text string) string {
 		return pal.apply(pal.sgr(pal.ruleParam), text)
 	}
@@ -177,19 +186,32 @@ func codeTopBorder(language string, availWidth int, pal palette) laidLine {
 	}
 	if availWidth < 5 {
 		label := truncateCells(language, availWidth)
-		pad := max(0, availWidth-uniseg.StringWidth(label))
+		labelW := uniseg.StringWidth(label)
+		pad := max(0, availWidth-labelW)
+		var frags []searchFrag
+		if label != "" {
+			id := si.addStream(label)
+			frags = appendSearchFrag(nil, searchFrag{streamIdx: id, startByte: 0, endByte: len(label), startCol: 0, endCol: labelW})
+		}
 		return laidLine{
 			text:        pal.apply(pal.sgr(pal.listMarkerParam), label) + rule(strings.Repeat("─", pad)),
 			visualWidth: availWidth,
+			search:      frags,
 		}
 	}
 	label := truncateCells(language, availWidth-4)
-	rest := max(0, availWidth-4-uniseg.StringWidth(label))
+	labelW := uniseg.StringWidth(label)
+	rest := max(0, availWidth-4-labelW)
 	var b strings.Builder
 	b.WriteString(rule("┌─ "))
 	b.WriteString(pal.apply(pal.sgr(pal.listMarkerParam), label))
 	b.WriteString(rule(" " + strings.Repeat("─", rest)))
-	return laidLine{text: b.String(), visualWidth: availWidth}
+	var frags []searchFrag
+	if label != "" {
+		id := si.addStream(label)
+		frags = appendSearchFrag(nil, searchFrag{streamIdx: id, startByte: 0, endByte: len(label), startCol: 3, endCol: 3 + labelW})
+	}
+	return laidLine{text: b.String(), visualWidth: availWidth, search: frags}
 }
 
 func newCodeFrame(availWidth int, pal palette) codeFrame {
@@ -227,10 +249,11 @@ func (f codeFrame) laidLine(chunk codeChunk, availWidth int, pal palette) laidLi
 		text:        text,
 		textOffset:  chunk.textOffset,
 		visualWidth: visualWidth,
+		search:      shiftSearchFrags(chunk.search, prefixW),
 	}
 }
 
-func wrapCodeLine(spans []codeSpan, limits codeWrapLimits, baseOffset int, pal palette) []codeChunk {
+func wrapCodeLine(spans []codeSpan, limits codeWrapLimits, baseOffset, streamIdx, searchOffset int, pal palette) []codeChunk {
 	if len(spans) == 0 {
 		return []codeChunk{{text: "", textOffset: baseOffset}}
 	}
@@ -241,13 +264,22 @@ func wrapCodeLine(spans []codeSpan, limits codeWrapLimits, baseOffset int, pal p
 	isCont := false
 	pos := baseOffset
 	chunkOffset := baseOffset
+	searchPos := searchOffset
+	chunkSearch := searchOffset
 	state := -1
 	flush := func() {
 		chunks = append(chunks, codeChunk{
 			text:        renderLine(cur, pal),
 			textOffset:  chunkOffset,
 			visualWidth: curW,
-			isCont:      isCont,
+			search: appendSearchFrag(nil, searchFrag{
+				streamIdx: streamIdx,
+				startByte: chunkSearch,
+				endByte:   searchPos,
+				startCol:  0,
+				endCol:    curW,
+			}),
+			isCont: isCont,
 		})
 		cur, curW = nil, 0
 	}
@@ -262,10 +294,12 @@ func wrapCodeLine(spans []codeSpan, limits codeWrapLimits, baseOffset int, pal p
 				isCont = true
 				limit = limits.cont
 				chunkOffset = pos
+				chunkSearch = searchPos
 			}
 			cur = append(cur, styledSeg{text: cluster, sgrOpen: sgrOpen, offset: pos})
 			curW += w
 			pos += len(cluster)
+			searchPos += len(cluster)
 			rem = rest
 		}
 	}
