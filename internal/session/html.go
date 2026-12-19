@@ -156,9 +156,8 @@ func (s *htmlState) applyStartTag(
 }
 
 func makeHTMLImageSpan(src, alt string, st inlineStyle, outerDest string) inlineSpan {
-	imgSrc := sanitize.Diagnostic(strings.TrimSpace(src))
 	cleanAlt := strings.Join(strings.Fields(sanitize.Text(alt)), " ")
-	return makeImageSpan(imgSrc, cleanAlt, st, outerDest)
+	return makeImageSpan(strings.TrimSpace(src), cleanAlt, st, outerDest)
 }
 
 func isHTMLBlockTag(tag atom.Atom) bool {

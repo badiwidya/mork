@@ -2,6 +2,10 @@ package tui_test
 
 import (
 	"bytes"
+	"image"
+	"image/png"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -176,5 +180,64 @@ func TestRunExitsImmediatelyOnQ(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "\x1b[?1049l") {
 		t.Errorf("Run() output missing alt-screen exit, got %q", out.String())
+	}
+}
+
+func TestModelInlineImageProtocols(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	var data bytes.Buffer
+	if err := png.Encode(&data, image.NewRGBA(image.Rect(0, 0, 200, 100))); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "a.png"), data.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tt := range []struct {
+		name       string
+		mode       config.ImageMode
+		protocol   tea.ImageProtocol
+		wantImages bool
+	}{
+		{"auto unresolved", config.ImageModeAuto, tea.ImageProtocolAuto, false},
+		{"auto half blocks", config.ImageModeAuto, tea.ImageProtocolHalfBlocks, false},
+		{"auto sixel", config.ImageModeAuto, tea.ImageProtocolSixel, true},
+		{"auto kitty", config.ImageModeAuto, tea.ImageProtocolKitty, true},
+		{"auto iterm", config.ImageModeAuto, tea.ImageProtocolITerm2, true},
+		{"forced sixel", config.ImageModeSixel, tea.ImageProtocolSixel, true},
+		{"forced sixel half blocks", config.ImageModeSixel, tea.ImageProtocolHalfBlocks, false},
+		{"never", config.ImageModeNever, tea.ImageProtocolSixel, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			s := session.New([]byte("![alt](a.png)"), 0, 0)
+			s.SetBaseDir(dir)
+			s.SetImageMode(tt.mode)
+			m := tui.NewModel(s)
+			cmd := m.Init()
+			if tt.mode == config.ImageModeNever {
+				if cmd != nil {
+					t.Fatal("never requested terminal image support")
+				}
+			} else if cmd == nil || cmd() != tea.RequestImageSupport() {
+				t.Fatal("Init did not request terminal image support")
+			}
+
+			m = updateNoCmd(t, m, tea.WindowSizeMsg{Width: 40, Height: 10})
+			m = updateNoCmd(t, m, tea.ImageSupportMsg{Protocol: tt.protocol, CellWidth: 10, CellHeight: 20})
+			view := m.View()
+			if !tt.wantImages {
+				if len(view.Images) != 0 || !strings.Contains(view.Content, "[image: alt]") {
+					t.Fatal("want only the image placeholder")
+				}
+				return
+			}
+			if len(view.Images) != 1 || view.Images[0].Fit != tea.FitContain ||
+				view.Images[0].Clip == nil || *view.Images[0].Clip != image.Rect(0, 0, 40, 9) {
+				t.Fatalf("View().Images = %+v, want one image clipped to the viewport", view.Images)
+			}
+		})
 	}
 }

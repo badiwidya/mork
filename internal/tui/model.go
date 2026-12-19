@@ -6,6 +6,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/badiwidya/mdr/internal/config"
 	"github.com/badiwidya/mdr/internal/session"
 	"github.com/badiwidya/mdr/internal/watch"
 )
@@ -49,7 +50,11 @@ func NewModel(s *session.Session, opts ...Option) Model {
 }
 
 func (m Model) Init() tea.Cmd {
-	return m.syncWatcher()
+	watchCmd := m.syncWatcher()
+	if m.session.ImageMode() == config.ImageModeNever {
+		return watchCmd
+	}
+	return tea.Batch(watchCmd, tea.RequestImageSupport)
 }
 
 func (m Model) syncWatcher() tea.Cmd {
@@ -117,6 +122,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.session.Reload(msg.Content)
 		}
 		return m, waitReloadCmd(m.watcher.gen, m.watcher.reloads)
+	case tea.ImageSupportMsg:
+		m.session.SetTerminalImageSupport(imageProtocolSupported(m.session.ImageMode(), msg.Protocol), msg.CellWidth, msg.CellHeight)
+		return m, nil
 	case tea.WindowSizeMsg:
 		m.session.Resize(msg.Width, msg.Height)
 		return m, nil
@@ -139,6 +147,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.syncWatcher()
 	default:
 		return m, nil
+	}
+}
+
+func imageProtocolSupported(mode config.ImageMode, protocol tea.ImageProtocol) bool {
+	switch mode {
+	case config.ImageModeAuto:
+		return protocol == tea.ImageProtocolKitty || protocol == tea.ImageProtocolSixel || protocol == tea.ImageProtocolITerm2
+	case config.ImageModeSixel:
+		return protocol == tea.ImageProtocolSixel
+	default:
+		return false
 	}
 }
 
@@ -165,10 +184,22 @@ func (m Model) View() tea.View {
 	}
 
 	view.Content = strings.Join(rows, "\n")
+	for _, img := range m.session.VisibleImages() {
+		view.Images = append(view.Images, tea.Image{
+			Image: img.Image, Key: img.Key,
+			X: img.X, Y: img.Y,
+			Width: img.Width, Height: img.Height,
+			Fit: tea.FitContain, Clip: &img.Clip,
+		})
+	}
 	return view
 }
 
 func Run(s *session.Session, input io.Reader, output io.Writer, opts ...Option) error {
-	_, err := tea.NewProgram(NewModel(s, opts...), tea.WithInput(input), tea.WithOutput(output)).Run()
+	programOpts := []tea.ProgramOption{tea.WithInput(input), tea.WithOutput(output)}
+	if s.ImageMode() == config.ImageModeSixel {
+		programOpts = append(programOpts, tea.WithImageProtocol(tea.ImageProtocolSixel))
+	}
+	_, err := tea.NewProgram(NewModel(s, opts...), programOpts...).Run()
 	return err
 }

@@ -33,12 +33,13 @@ const (
 )
 
 type inlineSpan struct {
-	text       string
-	dest       string
-	imageSrc   string // non-empty only for image placeholder spans
-	imageLabel string // sanitized alt text or filename fallback
-	style      inlineStyle
-	hardBreak  bool
+	text        string
+	dest        string
+	imageSrc    string // original source of an image placeholder
+	imageLinked bool
+	imageLabel  string // sanitized alt text or filename fallback
+	style       inlineStyle
+	hardBreak   bool
 }
 
 type block struct {
@@ -545,13 +546,14 @@ func (e *inlineExtractor) appendAutoLink(n *ast.AutoLink, st inlineStyle) {
 }
 
 func (e *inlineExtractor) appendImage(n *ast.Image, st inlineStyle, outerDest string) {
-	imgSrc := sanitize.Diagnostic(string(n.Destination))
+	imgSrc := string(n.Destination)
 	e.spans = append(e.spans, makeImageSpan(imgSrc, e.imageAltText(n), st, outerDest))
 }
 
 func makeImageSpan(imgSrc, alt string, st inlineStyle, outerDest string) inlineSpan {
-	label := imagePlaceholderLabel(alt, imgSrc)
-	clickDest := imgSrc
+	cleanSrc := sanitize.Diagnostic(imgSrc)
+	label := imagePlaceholderLabel(alt, cleanSrc)
+	clickDest := cleanSrc
 	if outerDest != "" {
 		clickDest = outerDest
 	}
@@ -560,11 +562,12 @@ func makeImageSpan(imgSrc, alt string, st inlineStyle, outerDest string) inlineS
 		spanStyle |= styleLink
 	}
 	return inlineSpan{
-		text:       formatImagePlaceholder(label, false),
-		dest:       clickDest,
-		imageSrc:   imgSrc,
-		imageLabel: label,
-		style:      spanStyle,
+		text:        formatImagePlaceholder(label, false),
+		dest:        clickDest,
+		imageSrc:    imgSrc,
+		imageLabel:  label,
+		imageLinked: outerDest != "" || st&styleLink != 0,
+		style:       spanStyle,
 	}
 }
 
@@ -655,7 +658,7 @@ func resolveSpanImages(spans []inlineSpan, baseDir string) {
 		span := &spans[j]
 		// Wrapped images open their outer link, so inner-file
 		// availability must not mark them unavailable.
-		if span.imageSrc == "" || span.dest != span.imageSrc {
+		if span.imageSrc == "" || span.imageLinked {
 			continue
 		}
 		span.text = formatImagePlaceholder(span.imageLabel, isLocalImageUnavailable(baseDir, span.imageSrc))

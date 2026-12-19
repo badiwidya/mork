@@ -1,6 +1,7 @@
 package session
 
 import (
+	"image"
 	"slices"
 	"strings"
 
@@ -45,6 +46,7 @@ type layout struct {
 	search        [][]searchFrag
 	searchStreams []string
 	pendingCode   []pendingCodeBlock
+	images        []InlineImage
 }
 
 func (l *layout) contentWidth() int {
@@ -116,7 +118,7 @@ type styledSeg struct {
 	width   int
 }
 
-func buildLayout(doc document, width, maxWidth int, theme config.Theme) layout {
+func buildLayout(doc document, width, maxWidth int, theme config.Theme, cell image.Point, images map[int]*decodedImage) layout {
 	if theme == config.ThemeUnknown {
 		theme = config.ThemeTerminal
 	}
@@ -146,17 +148,16 @@ func buildLayout(doc document, width, maxWidth int, theme config.Theme) layout {
 			lay.search = append(lay.search, nil)
 		}
 		start := len(lay.lines)
-		for _, ll := range layoutBlock(b, contentWidth, pal, si) {
-			if ll.text == "" {
-				lay.lines = append(lay.lines, emptyRow)
-				lay.links = append(lay.links, nil)
-				lay.search = append(lay.search, nil)
-			} else {
-				lay.lines = append(lay.lines, renderLayoutLine(ll, pal, margin, width))
-				lay.links = append(lay.links, shiftLinkRegions(ll.links, leftMargin))
-				lay.search = append(lay.search, shiftSearchFrags(ll.search, leftMargin))
-			}
-			lay.appendAnchor(lineAnchor{blockIdx: i, textOffset: ll.textOffset, isTableBorder: ll.isTableBorder})
+		var placed *InlineImage
+		if decoded := images[i]; decoded != nil {
+			placed = &InlineImage{Image: decoded.img, Key: decoded.key, X: leftMargin, Y: start}
+		}
+		lines := layoutBlock(b, contentWidth, pal, si, placed, cell)
+		if placed != nil {
+			lay.images = append(lay.images, *placed)
+		}
+		for _, ll := range lines {
+			lay.appendLine(i, ll, pal, margin, emptyRow)
 		}
 		if b.code != nil && b.code.deferHighlight && b.code.highlighted == nil {
 			lay.pendingCode = append(lay.pendingCode, pendingCodeBlock{blockIdx: i, start: start, end: len(lay.lines)})
@@ -166,11 +167,24 @@ func buildLayout(doc document, width, maxWidth int, theme config.Theme) layout {
 	return lay
 }
 
+func (l *layout) appendLine(blockIdx int, line laidLine, pal palette, margin, emptyRow string) {
+	if line.text == "" && len(line.links) == 0 {
+		l.lines = append(l.lines, emptyRow)
+		l.links = append(l.links, nil)
+		l.search = append(l.search, nil)
+	} else {
+		l.lines = append(l.lines, renderLayoutLine(line, pal, margin, l.width))
+		l.links = append(l.links, shiftLinkRegions(line.links, len(margin)))
+		l.search = append(l.search, shiftSearchFrags(line.search, len(margin)))
+	}
+	l.appendAnchor(lineAnchor{blockIdx: blockIdx, textOffset: line.textOffset, isTableBorder: line.isTableBorder})
+}
+
 func renderLayoutLine(line laidLine, pal palette, margin string, width int) string {
 	return pal.padSurfaceLine(margin+line.text, len(margin)+line.visualWidth, width)
 }
 
-func layoutBlock(b block, width int, pal palette, si *searchIndex) []laidLine {
+func layoutBlock(b block, width int, pal palette, si *searchIndex, img *InlineImage, cell image.Point) []laidLine {
 	quotePfx, barWidth := layoutQuoteBars(b.quoteBars, (width-1)/2, pal)
 	afterQuote := width - barWidth
 
@@ -189,7 +203,15 @@ func layoutBlock(b block, width int, pal palette, si *searchIndex) []laidLine {
 		marker := wrapStyledRawLine(label, afterQuote, pal.sgr(pal.footnoteParam), pal, si)
 		b.listPrefixW = 0
 		lines := prefixLaidLines(quotePfx, quotePfx, barWidth, marker)
-		return append(lines, layoutBlock(b, width, pal, si)...)
+		if img != nil {
+			img.Y += len(lines)
+		}
+		return append(lines, layoutBlock(b, width, pal, si, img, cell)...)
+	}
+
+	if img != nil {
+		rows := layoutImageRows(b, img, availWidth, totalPrefixW, cell)
+		return prefixLaidLines(firstPrefix, contPrefix, totalPrefixW, rows)
 	}
 
 	switch b.kind {
@@ -227,6 +249,17 @@ func layoutBlock(b block, width int, pal palette, si *searchIndex) []laidLine {
 	default:
 		return nil
 	}
+}
+
+func layoutImageRows(b block, img *InlineImage, width, prefixWidth int, cell image.Point) []laidLine {
+	img.Width, img.Height = imageBoxCells(img.Image.Bounds(), width, cell)
+	img.X += prefixWidth
+	span, _ := b.standaloneImage()
+	rows := make([]laidLine, img.Height)
+	for i := range rows {
+		rows[i].links = []linkRegion{{endCol: img.Width, dest: span.dest}}
+	}
+	return rows
 }
 
 func layoutQuoteBars(inner *quoteBar, limit int, pal palette) (string, int) {

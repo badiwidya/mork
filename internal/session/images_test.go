@@ -2,11 +2,18 @@ package session_test
 
 import (
 	"fmt"
+	"image"
+	"image/color"
+	"image/jpeg"
+	"image/png"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
+	"github.com/badiwidya/mdr/internal/config"
 	"github.com/badiwidya/mdr/internal/session"
 )
 
@@ -309,4 +316,280 @@ func TestImageClickPreservesPositionHistoryAndSanitizesErrors(t *testing.T) {
 		wantErr:  "fail red",
 		staleErr: "fail red",
 	})
+}
+
+func TestInlineImagesFollowTerminalSupport(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	writeInlineFixture(t, filepath.Join(dir, "diagram.png"), 200, 100, color.White)
+	writeInlineFixture(t, filepath.Join(dir, "photo.jpg"), 160, 80, color.White)
+	s := session.New([]byte("![Diagram](diagram.png)\n\n<img src=photo.jpg alt=Photo>\n"), 80, 20)
+	s.SetBaseDir(dir)
+
+	s.SetTerminalImageSupport(true, 10, 20)
+	if len(s.VisibleImages()) != 0 {
+		t.Fatal("default session displayed inline images")
+	}
+	s.SetImageMode(config.ImageModeAuto)
+	imageWantTextContains(t, s, "[image: Diagram]")
+	if len(s.VisibleImages()) != 0 {
+		t.Fatal("auto displayed inline images before terminal support")
+	}
+	s.SetTerminalImageSupport(true, 10, 20)
+	imgs := s.VisibleImages()
+	if len(imgs) != 2 {
+		t.Fatalf("VisibleImages() count = %d, want 2", len(imgs))
+	}
+	for i, want := range []image.Point{{X: 20, Y: 5}, {X: 16, Y: 4}} {
+		img := imgs[i]
+		if img.Image == nil || img.Width != want.X || img.Height != want.Y || img.Clip != image.Rect(0, 0, 80, 19) {
+			t.Errorf("image %d = %+v, want dimensions %v and viewport clip", i, img, want)
+		}
+	}
+	if got := imagePlainText(t, s); strings.Contains(got, "[image:") {
+		t.Errorf("inline images still show placeholder text: %q", got)
+	}
+	s.SetImageMode(config.ImageModeNever)
+	if len(s.VisibleImages()) != 0 {
+		t.Fatal("never displayed inline images")
+	}
+	imageWantTextContains(t, s, "[image: Photo]")
+}
+
+func TestInlineImageAutomaticReadBoundary(t *testing.T) {
+	t.Parallel()
+
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "doc")
+	if err := os.MkdirAll(filepath.Join(dir, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(parent, "outside.png")
+	writeInlineFixture(t, outside, 20, 20, color.White)
+	writeInlineFixture(t, filepath.Join(dir, "sub", "inside.png"), 20, 20, color.White)
+	imageSymlink(t, "sub/inside.png", filepath.Join(dir, "alias.png"))
+	imageSymlink(t, "../outside.png", filepath.Join(dir, "escape.png"))
+	if err := os.Mkdir(filepath.Join(dir, "directory.png"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(dir, "pipe.png"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	doc := fmt.Sprintf(`![outside](../outside.png)
+
+![absolute](%s)
+
+![escaped symlink](escape.png)
+
+![directory](directory.png)
+
+![pipe](pipe.png)
+
+![remote](https://example.org/inside.png)
+
+![query](sub/inside.png?x)
+
+![fragment](sub/inside.png#x)
+
+![encoded control](sub/ins%%00ide.png)
+
+![inside](sub/inside.png)
+
+![alias](alias.png)
+`, outside)
+	s := session.New([]byte(doc), 80, 40)
+	s.SetBaseDir(dir)
+	s.SetImageMode(config.ImageModeSixel)
+	s.SetTerminalImageSupport(true, 10, 20)
+
+	imgs := s.VisibleImages()
+	if len(imgs) != 2 || imgs[0].Y != 18 || imgs[1].Y != 20 {
+		t.Fatalf("VisibleImages() = %+v, want only the inside image and its alias", imgs)
+	}
+	for _, want := range []string{
+		"[image: outside]", "[image: absolute]", "[image: escaped symlink]",
+		"[image unavailable: directory]", "[image unavailable: pipe]",
+		"[image: remote]", "[image: query]", "[image: fragment]", "[image: encoded control]",
+	} {
+		imageWantTextContains(t, s, want)
+	}
+}
+
+func TestInlineImagesKeepIneligiblePlaceholders(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	writeInlineFixture(t, filepath.Join(dir, "a.png"), 20, 20, color.White)
+	writeInlineFixture(t, filepath.Join(dir, "wide.png"), 4097, 1, color.White)
+	writeInlineFixture(t, filepath.Join(dir, "large.png"), 20, 20, color.White)
+	if err := os.Truncate(filepath.Join(dir, "large.png"), (20<<20)+1); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "corrupt.png"), "bad PNG")
+	writeFile(t, filepath.Join(dir, "format.png"), "GIF89a")
+	writeFile(t, filepath.Join(dir, "icon.svg"), "<svg/>")
+
+	doc := `Before ![Mixed](a.png) after.
+
+[![Wrapped](a.png)](https://example.org)
+
+[![Same destination](a.png)](a.png)
+
+| Column |
+| ------ |
+| ![Table](a.png) |
+
+![Wide](wide.png)
+
+![Large](large.png)
+
+![Corrupt](corrupt.png)
+
+![Format](format.png)
+
+![Vector](icon.svg)
+`
+	s := session.New([]byte(doc), 80, 40)
+	s.SetBaseDir(dir)
+	s.SetImageMode(config.ImageModeAuto)
+	s.SetTerminalImageSupport(true, 10, 20)
+	if len(s.VisibleImages()) != 0 {
+		t.Fatal("ineligible image rendered inline")
+	}
+	for _, label := range []string{"Mixed", "Wrapped", "Same destination", "Table", "Wide", "Large", "Corrupt", "Format", "Vector"} {
+		imageWantTextContains(t, s, "[image: "+label+"]")
+	}
+}
+
+func TestInlineImagesRespectDocumentBudget(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	img := image.NewPaletted(image.Rect(0, 0, 4096, 4096), color.Palette{color.Black, color.White})
+	writeImageFile(t, filepath.Join(dir, "a.png"), img)
+
+	s := session.New([]byte("![One](a.png)\n\n![Two](a.png)\n\n![Three](a.png)"), 20, 35)
+	s.SetBaseDir(dir)
+	s.SetImageMode(config.ImageModeAuto)
+	s.SetTerminalImageSupport(true, 10, 20)
+	if imgs := s.VisibleImages(); len(imgs) != 2 {
+		t.Fatalf("VisibleImages() count = %d, want two 64 MiB image budgets", len(imgs))
+	}
+	imageWantTextContains(t, s, "[image: Three]")
+}
+
+func TestInlineImageClickPreservesVisit(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "a.png")
+	writeInlineFixture(t, path, 200, 100, color.White)
+	writeFile(t, filepath.Join(dir, "guide.md"), "# Guide\n\n> - ![Diagram](a.png)\n\nDescription")
+	s := newLinkedSession(dir, "README.md", "[Guide](guide.md)", 80)
+	s.SetImageMode(config.ImageModeSixel)
+	s.SetTerminalImageSupport(true, 10, 20)
+	s.HandleClick(0, 0)
+	s.SetMaxWidth(40)
+	s.Resize(80, 5)
+	pressKeys(t, s, "j", "j", "j")
+	img := onlyVisibleImage(t, s)
+	if img.Y != -1 || img.X != 24 {
+		t.Fatalf("image position = (%d,%d), want (24,-1) with prefix, margin and scroll", img.X, img.Y)
+	}
+
+	recorder := &openerRecorder{}
+	s.SetExternalOpener(recorder.open)
+	before := s.VisibleLines()
+	status := s.StatusLine()
+	s.HandleClick(img.X-1, 0)
+	s.HandleClick(img.X+img.Width, 0)
+	s.HandleClick(img.X, img.Clip.Max.Y)
+	wantOpenerCalls(t, recorder, nil)
+	s.HandleClick(img.X, 0)
+	s.HandleClick(img.X+img.Width-1, img.Clip.Max.Y-1)
+	wantOpenerCalls(t, recorder, []string{path, path})
+	if !slices.Equal(s.VisibleLines(), before) || s.StatusLine() != status {
+		t.Fatal("click changed the reading position")
+	}
+	pressKeys(t, s, "h")
+	wantStatusContains(t, s, "README.md")
+	pressKeys(t, s, "l")
+	wantStatusContains(t, s, "guide.md")
+	if !slices.Equal(s.VisibleLines(), before) {
+		t.Fatal("forward visit did not restore the reading position")
+	}
+}
+
+func TestInlineImageReflowsAndReloads(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "a.png")
+	writeInlineFixture(t, path, 600, 400, color.White)
+	doc := []byte("# Guide\n\n![Diagram](a.png)\n\nTail prose")
+	s := session.New(doc, 80, 12)
+	s.SetBaseDir(dir)
+	s.SetImageMode(config.ImageModeAuto)
+	s.SetTerminalImageSupport(true, 10, 20)
+	orig := onlyVisibleImage(t, s)
+	if orig.Width != 60 || orig.Height != 20 || orig.Clip.Max.Y != 11 {
+		t.Fatalf("initial image box = %+v, want 60x20 clipped at row 11", orig)
+	}
+
+	s.Resize(20, 12)
+	narrow := onlyVisibleImage(t, s)
+	if narrow.Width != 20 || narrow.Height != 7 || narrow.Key != orig.Key {
+		t.Fatalf("resized image box = %+v, want 20x7 with stable key", narrow)
+	}
+	s.Resize(80, 12)
+	pressKeys(t, s, "t")
+	toc := onlyVisibleImage(t, s)
+	if toc.Clip.Min.X <= 0 || toc.X < toc.Clip.Min.X || toc.Width >= orig.Width {
+		t.Fatalf("image box with TOC = %+v, want clipped to the reading pane", toc)
+	}
+
+	pressKeys(t, s, "t", "?")
+	if len(s.VisibleImages()) != 0 {
+		t.Fatal("image visible over help")
+	}
+	pressKeys(t, s, "q")
+	writeInlineFixture(t, path, 600, 400, color.Black)
+	s.Reload(doc)
+	if got := onlyVisibleImage(t, s); got.Width != orig.Width || got.Key == orig.Key {
+		t.Fatal("reload failed to refresh image pixels at the original size")
+	}
+}
+
+func onlyVisibleImage(t *testing.T, s *session.Session) session.InlineImage {
+	t.Helper()
+	imgs := s.VisibleImages()
+	if len(imgs) != 1 {
+		t.Fatalf("VisibleImages() count = %d, want one", len(imgs))
+	}
+	return imgs[0]
+}
+
+func writeInlineFixture(t *testing.T, path string, width, height int, fill color.Color) {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, width, height))
+	img.Set(0, 0, fill)
+	writeImageFile(t, path, img)
+}
+
+func writeImageFile(t *testing.T, path string, img image.Image) {
+	t.Helper()
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	if filepath.Ext(path) == ".jpg" {
+		err = jpeg.Encode(f, img, nil)
+	} else {
+		err = png.Encode(f, img)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
 }

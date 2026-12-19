@@ -161,19 +161,8 @@ func wrapLocalExternalError(safePath string, err error) error {
 // escaping baseDir return false so they remain normal placeholders without
 // probing outside baseDir.
 func isLocalImageUnavailable(baseDir, imgSrc string) bool {
-	trimmed := strings.TrimSpace(imgSrc)
-	if trimmed == "" || baseDir == "" {
-		return false
-	}
-	if sanitize.Diagnostic(trimmed) != trimmed || strings.ContainsRune(trimmed, '\x00') {
-		return false
-	}
-	u, err := url.Parse(trimmed)
-	if err != nil || u.Scheme != "" || u.Host != "" || u.Opaque != "" || strings.ContainsAny(trimmed, "#?") {
-		return false
-	}
-	rel := filepath.Clean(u.Path)
-	if !filepath.IsLocal(rel) {
+	rel, ok := localImageRelPath(baseDir, imgSrc)
+	if !ok {
 		return false
 	}
 	root, err := os.OpenRoot(baseDir)

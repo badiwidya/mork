@@ -3,6 +3,7 @@ package session
 import (
 	"crypto/sha256"
 	"fmt"
+	"image"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -50,15 +51,19 @@ type Session struct {
 	hasAnchor     bool
 	snapshot      bool
 	search        searchState
+	imageMode     config.ImageMode
+	imageCell     image.Point
+	inlineImages  map[int]*decodedImage
 }
 
 func New(content []byte, width, height int) *Session {
 	doc := parseDocument(content)
 	s := &Session{
-		doc:      doc,
-		theme:    config.ThemeTerminal,
-		maxWidth: config.DefaultMaxWidth,
-		visits:   []visit{{doc: doc}},
+		doc:       doc,
+		theme:     config.ThemeTerminal,
+		imageMode: config.ImageModeNever,
+		maxWidth:  config.DefaultMaxWidth,
+		visits:    []visit{{doc: doc}},
 	}
 	s.Resize(width, height)
 	return s
@@ -98,7 +103,7 @@ func (s *Session) SetDocumentName(name string) {
 
 func (s *Session) SetBaseDir(dir string) {
 	s.baseDir = dir
-	resolveDocumentImages(&s.doc, s.baseDir)
+	s.resolveImages()
 	if len(s.visits) > 0 {
 		s.visits[s.visitIndex].baseDir = dir
 		s.visits[s.visitIndex].doc = s.doc
@@ -142,7 +147,7 @@ func (s *Session) HandleClick(x, y int) {
 	if s.helpOpen {
 		return
 	}
-	if x < 0 || y < 0 || y >= s.ViewportHeight() {
+	if x < 0 || x >= s.width || y < 0 || y >= s.ViewportHeight() {
 		return
 	}
 	if s.tocOpen {
@@ -252,7 +257,7 @@ func (s *Session) viewportWidth() int {
 
 func (s *Session) rebuildLayout() {
 	if vpW := s.viewportWidth(); vpW > 0 {
-		s.layout = buildLayout(s.doc, vpW, s.maxWidth, s.theme)
+		s.layout = buildLayout(s.doc, vpW, s.maxWidth, s.theme, s.imageCell, s.inlineImages)
 	} else {
 		s.layout = layout{}
 	}
@@ -312,7 +317,7 @@ func (s *Session) restoreVisit(v visit, doc document) {
 func (s *Session) restoreDocument(v visit, doc document) {
 	s.doc = doc
 	s.reloadWarning = ""
-	resolveDocumentImages(&s.doc, s.baseDir)
+	s.resolveImages()
 	s.rebuildLayout()
 	s.anchor = v.anchor
 	s.hasAnchor = v.hasAnchor
@@ -413,7 +418,7 @@ func (s *Session) Resize(width, height int) {
 	if vpW == 0 {
 		s.layout = layout{}
 	} else if vpW != s.layout.width || s.maxWidth != s.layout.maxWidth || s.theme != s.layout.theme {
-		s.layout = buildLayout(s.doc, vpW, s.maxWidth, s.theme)
+		s.layout = buildLayout(s.doc, vpW, s.maxWidth, s.theme, s.imageCell, s.inlineImages)
 	}
 	s.restoreOffset()
 	s.clampTOCState()

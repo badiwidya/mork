@@ -14,6 +14,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/badiwidya/mdr/internal/cli"
+	"github.com/badiwidya/mdr/internal/config"
 	"github.com/badiwidya/mdr/internal/sanitize"
 	"github.com/badiwidya/mdr/internal/session"
 	"github.com/badiwidya/mdr/internal/source"
@@ -764,8 +765,8 @@ func runSnapshotLiveScenario(t *testing.T, s *session.Session, opts []tui.Option
 
 	s.Resize(40, 10)
 	model := tui.NewModel(s, opts...)
-	if cmd := model.Init(); cmd != nil {
-		t.Fatal("Init() on stdin snapshot = non-nil, want nil")
+	if cmd := model.Init(); cmd == nil || cmd() != tea.RequestImageSupport() {
+		t.Fatal("Init() on stdin snapshot should only request terminal image support")
 	}
 	if content := model.View().Content; !strings.Contains(content, "Snapshot") {
 		t.Fatalf("snapshot view = %q, want containing Snapshot", content)
@@ -839,9 +840,13 @@ func TestRunHotReload(t *testing.T) {
 			if cmd == nil {
 				t.Fatal("Init() = nil, want reload wait command")
 			}
+			batch, ok := cmd().(tea.BatchMsg)
+			if !ok || len(batch) != 2 || batch[1]() != tea.RequestImageSupport() {
+				t.Fatal("Init() should batch the watcher and terminal image support request")
+			}
 			msgCh := make(chan tea.Msg, 1)
 			go func() {
-				msgCh <- cmd()
+				msgCh <- batch[0]()
 			}()
 
 			if err := os.WriteFile(path, []byte("# V2\n"), 0o644); err != nil {
@@ -889,8 +894,8 @@ func TestRunHotReload(t *testing.T) {
 			t.Errorf("FilePath() = %q, want empty snapshot", got)
 		}
 		model := tui.NewModel(env.captured.session, env.captured.opts...)
-		if cmd := model.Init(); cmd != nil {
-			t.Errorf("Init() = %v, want nil for piped stdin snapshot", cmd)
+		if cmd := model.Init(); cmd == nil || cmd() != tea.RequestImageSupport() {
+			t.Error("Init() on piped stdin should only request terminal image support")
 		}
 		lines := strings.Join(env.captured.session.VisibleLines(), "\n")
 		if !strings.Contains(lines, "Piped") {
@@ -1083,8 +1088,19 @@ func TestRunHotReloadDisabledByPreference(t *testing.T) {
 func TestRunImagesModesKeepPlaceholders(t *testing.T) {
 	t.Parallel()
 
-	for _, mode := range []string{"auto", "never", "sixel"} {
-		t.Run(mode, func(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		setting string
+		args    []string
+		want    config.ImageMode
+	}{
+		{name: "default", want: config.ImageModeAuto},
+		{name: "auto", args: []string{"--images", "auto"}, want: config.ImageModeAuto},
+		{name: "never", args: []string{"--images", "never"}, want: config.ImageModeNever},
+		{name: "sixel", args: []string{"--images", "sixel"}, want: config.ImageModeSixel},
+		{name: "config", setting: "images = 'never'\n", want: config.ImageModeNever},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
 			dir := t.TempDir()
@@ -1092,7 +1108,15 @@ func TestRunImagesModesKeepPlaceholders(t *testing.T) {
 			writeFile(t, filepath.Join(dir, "a.png"), "img")
 			env := newTestEnv(true, true)
 
-			env.assertSucceeds(t, []string{"--images", mode, path})
+			if tt.setting != "" {
+				xdg := t.TempDir()
+				writeConfig(t, xdg, tt.setting)
+				env.setXDG(xdg)
+			}
+			env.assertSucceeds(t, append(tt.args, path))
+			if got := env.captured.session.ImageMode(); got != tt.want {
+				t.Errorf("ImageMode() = %v, want %v", got, tt.want)
+			}
 			joined := sanitize.Text(strings.Join(env.captured.session.VisibleLines(), "\n"))
 			if !strings.Contains(joined, "[image: alt]") && !strings.Contains(joined, "[image unavailable: alt]") {
 				t.Errorf("VisibleLines() stripped = %q, want usable image placeholder", joined)

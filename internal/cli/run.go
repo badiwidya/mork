@@ -161,6 +161,7 @@ func Run(args []string, deps Deps) int {
 	sess := session.New(doc.content, 0, 0)
 	sess.SetTheme(cfg.Theme)
 	sess.SetMaxWidth(cfg.MaxWidth)
+	sess.SetImageMode(cfg.Images)
 	sess.SetDocumentName(doc.name)
 	sess.SetBaseDir(doc.baseDir)
 	if doc.watchPath != "" {
