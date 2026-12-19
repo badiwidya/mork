@@ -44,6 +44,14 @@ type layout struct {
 	links         [][]linkRegion
 	search        [][]searchFrag
 	searchStreams []string
+	pendingCode   []pendingCodeBlock
+}
+
+func (l *layout) contentWidth() int {
+	if l.maxWidth > 0 {
+		return min(l.width, l.maxWidth)
+	}
+	return l.width
 }
 
 func (l layout) linkAt(lineIdx, col int) (string, bool) {
@@ -105,20 +113,7 @@ type styledSeg struct {
 	sgrOpen string
 	dest    string
 	offset  int
-}
-
-type tokenKind uint8
-
-const (
-	tokBreak tokenKind = iota
-	tokSpace
-	tokWord
-)
-
-type wrapToken struct {
-	kind   tokenKind
-	segs   []styledSeg
-	offset int // logical byte offset for tokBreak
+	width   int
 }
 
 func buildLayout(doc document, width, maxWidth int, theme config.Theme) layout {
@@ -130,38 +125,49 @@ func buildLayout(doc document, width, maxWidth int, theme config.Theme) layout {
 	}
 
 	pal := paletteForTheme(theme)
-	contentWidth := width
-	if maxWidth > 0 {
-		contentWidth = min(width, maxWidth)
+	capacity := len(doc.blocks) * 2
+	lay := layout{
+		width: width, maxWidth: maxWidth, theme: theme,
+		lines:   make([]string, 0, capacity),
+		anchors: make([]lineAnchor, 0, capacity),
+		links:   make([][]linkRegion, 0, capacity),
+		search:  make([][]searchFrag, 0, capacity),
 	}
+	contentWidth := lay.contentWidth()
 	leftMargin := (width - contentWidth) / 2
 	margin := strings.Repeat(" ", leftMargin)
-
+	emptyRow := pal.emptyRow(width)
 	si := &searchIndex{}
-	lay := layout{width: width, maxWidth: maxWidth, theme: theme}
 	for i, b := range doc.blocks {
 		if i > 0 && !b.tight {
-			lay.lines = append(lay.lines, pal.emptyRow(width))
+			lay.lines = append(lay.lines, emptyRow)
 			lay.appendAnchor(lineAnchor{blockIdx: i, textOffset: -1})
 			lay.links = append(lay.links, nil)
 			lay.search = append(lay.search, nil)
 		}
+		start := len(lay.lines)
 		for _, ll := range layoutBlock(b, contentWidth, pal, si) {
 			if ll.text == "" {
-				lay.lines = append(lay.lines, pal.emptyRow(width))
+				lay.lines = append(lay.lines, emptyRow)
 				lay.links = append(lay.links, nil)
 				lay.search = append(lay.search, nil)
 			} else {
-				line := pal.padSurfaceLine(margin+ll.text, leftMargin+ll.visualWidth, width)
-				lay.lines = append(lay.lines, line)
+				lay.lines = append(lay.lines, renderLayoutLine(ll, pal, margin, width))
 				lay.links = append(lay.links, shiftLinkRegions(ll.links, leftMargin))
 				lay.search = append(lay.search, shiftSearchFrags(ll.search, leftMargin))
 			}
 			lay.appendAnchor(lineAnchor{blockIdx: i, textOffset: ll.textOffset, isTableBorder: ll.isTableBorder})
 		}
+		if b.code != nil && b.code.deferHighlight && b.code.highlighted == nil {
+			lay.pendingCode = append(lay.pendingCode, pendingCodeBlock{blockIdx: i, start: start, end: len(lay.lines)})
+		}
 	}
 	lay.searchStreams = si.streams
 	return lay
+}
+
+func renderLayoutLine(line laidLine, pal palette, margin string, width int) string {
+	return pal.padSurfaceLine(margin+line.text, len(margin)+line.visualWidth, width)
 }
 
 func layoutBlock(b block, width int, pal palette, si *searchIndex) []laidLine {
@@ -275,41 +281,26 @@ func prefixForLine(firstPrefix, contPrefix string, first bool) string {
 }
 
 func prefixLaidLines(firstPrefix, contPrefix string, prefixWidth int, wrapped []laidLine) []laidLine {
-	out := make([]laidLine, 0, len(wrapped))
-	for i, ll := range wrapped {
-		ll.text = prefixForLine(firstPrefix, contPrefix, i == 0) + ll.text
-		ll.visualWidth += prefixWidth
-		ll.links = shiftLinkRegions(ll.links, prefixWidth)
-		ll.search = shiftSearchFrags(ll.search, prefixWidth)
-		out = append(out, ll)
+	if prefixWidth == 0 && firstPrefix == "" && contPrefix == "" {
+		return wrapped
 	}
-	return out
+	for i := range wrapped {
+		line := &wrapped[i]
+		line.text = prefixForLine(firstPrefix, contPrefix, i == 0) + line.text
+		line.visualWidth += prefixWidth
+		shiftLinkRegions(line.links, prefixWidth)
+		shiftSearchFrags(line.search, prefixWidth)
+	}
+	return wrapped
 }
 
+// shiftLinkRegions mutates link regions owned by the caller.
 func shiftLinkRegions(regions []linkRegion, delta int) []linkRegion {
-	if len(regions) == 0 || delta == 0 {
-		return regions
-	}
-	out := make([]linkRegion, len(regions))
-	for i, r := range regions {
-		out[i] = linkRegion{startCol: r.startCol + delta, endCol: r.endCol + delta, dest: r.dest}
-	}
-	return out
-}
-
-func collectLinkRegions(segs []styledSeg) []linkRegion {
-	var regions []linkRegion
-	col := 0
-	for _, seg := range segs {
-		w := uniseg.StringWidth(seg.text)
-		if seg.dest != "" && w > 0 {
-			if n := len(regions); n > 0 && regions[n-1].endCol == col && regions[n-1].dest == seg.dest {
-				regions[n-1].endCol += w
-			} else {
-				regions = append(regions, linkRegion{startCol: col, endCol: col + w, dest: seg.dest})
-			}
+	if delta != 0 {
+		for i := range regions {
+			regions[i].startCol += delta
+			regions[i].endCol += delta
 		}
-		col += w
 	}
 	return regions
 }
@@ -392,75 +383,81 @@ func wrapSpans(spans []inlineSpan, availWidth, headingLevel int, pal palette, si
 	if availWidth <= 0 {
 		return nil
 	}
-	return wrapTokens(tokenizeSpans(spans, headingLevel, pal), availWidth, pal, si)
+	state := wrapState{
+		availWidth: availWidth, pal: pal, searchIdx: si, streamIdx: -1,
+		line: styledLine{base: pal.baseOpen()},
+	}
+	for _, span := range spans {
+		if span.text == "" && !span.hardBreak {
+			continue
+		}
+		if state.streamIdx < 0 {
+			state.streamIdx = si.addStream("")
+		}
+		state.addSpan(span, headingLevel)
+	}
+	state.flushWord()
+	return state.finish()
 }
 
-type tokenizer struct {
-	tokens []wrapToken
-	word   []styledSeg
-	offset int
-	pal    palette
+type wrapState struct {
+	availWidth   int
+	lines        []laidLine
+	line         styledLine
+	lineOffset   int
+	curLinks     []linkRegion
+	curSearch    []searchFrag
+	curWidth     int
+	word         []styledSeg
+	offset       int
+	pendingSpace styledSeg
+	pal          palette
+	searchIdx    *searchIndex
+	streamIdx    int
+	streamBuf    strings.Builder
 }
 
-func (t *tokenizer) flushWord() {
-	if len(t.word) > 0 {
-		t.tokens = append(t.tokens, wrapToken{kind: tokWord, segs: t.word})
-		t.word = nil
+func (s *wrapState) flushWord() {
+	if len(s.word) > 0 {
+		s.addWord(s.word)
+		s.word = s.word[:0]
 	}
 }
 
-func (t *tokenizer) addSpan(span inlineSpan, headingLevel int) {
+func (s *wrapState) addSpan(span inlineSpan, headingLevel int) {
 	if span.hardBreak {
-		t.flushWord()
-		t.tokens = append(t.tokens, wrapToken{kind: tokBreak, offset: t.offset})
-		t.offset++
+		s.flushWord()
+		s.flushLine(s.offset)
+		s.streamBuf.WriteByte('\n')
+		s.offset++
 		return
 	}
-	sgrOpen := t.pal.spanSGR(headingLevel, span.style, span.dest != "")
+	sgrOpen := s.pal.spanSGR(headingLevel, span.style, span.dest != "")
 	for i := 0; i < len(span.text); {
 		j := i + 1
 		isSpace := isASCIISpaceByte(span.text[i])
 		for j < len(span.text) && isASCIISpaceByte(span.text[j]) == isSpace {
 			j++
 		}
+		seg := styledSeg{sgrOpen: sgrOpen, dest: span.dest, offset: s.offset + i}
 		if isSpace {
-			t.flushWord()
-			t.tokens = append(t.tokens, wrapToken{
-				kind: tokSpace,
-				segs: []styledSeg{{text: " ", sgrOpen: sgrOpen, dest: span.dest, offset: t.offset + i}},
-			})
+			s.flushWord()
+			if s.curWidth > 0 && s.pendingSpace.text == "" {
+				seg.text, seg.width = " ", 1
+				s.pendingSpace = seg
+			}
 		} else {
-			t.word = append(t.word, styledSeg{text: span.text[i:j], sgrOpen: sgrOpen, dest: span.dest, offset: t.offset + i})
+			seg.text = span.text[i:j]
+			seg.width = cellWidth(seg.text)
+			s.word = append(s.word, seg)
 		}
 		i = j
 	}
-	t.offset += len(span.text)
+	s.offset += len(span.text)
 }
 
 func isASCIISpaceByte(c byte) bool {
 	return c == ' ' || c == '\t' || c == '\n' || c == '\r'
-}
-
-func tokenizeSpans(spans []inlineSpan, headingLevel int, pal palette) []wrapToken {
-	tok := &tokenizer{pal: pal}
-	for _, span := range spans {
-		tok.addSpan(span, headingLevel)
-	}
-	tok.flushWord()
-	return tok.tokens
-}
-
-type wrapState struct {
-	availWidth   int
-	lines        []laidLine
-	cur          []styledSeg
-	curSearch    []searchFrag
-	curWidth     int
-	pendingSpace *styledSeg
-	pal          palette
-	searchIdx    *searchIndex
-	streamIdx    int
-	streamBuf    strings.Builder
 }
 
 func (s *wrapState) appendSearchText(text string, startCol, width int) {
@@ -482,77 +479,78 @@ func (s *wrapState) appendSearchText(text string, startCol, width int) {
 }
 
 func (s *wrapState) flushPendingStreamSpace() {
-	if s.pendingSpace != nil && s.curWidth > 0 && s.streamIdx >= 0 {
+	if s.pendingSpace.text != "" && s.curWidth > 0 && s.streamIdx >= 0 {
 		s.streamBuf.WriteString(s.pendingSpace.text)
 	}
 }
 
 func (s *wrapState) flushLine(fallbackOffset int) {
 	lineOffset := fallbackOffset
-	if len(s.cur) > 0 {
-		lineOffset = s.cur[0].offset
+	if s.line.text.Len() > 0 {
+		lineOffset = s.lineOffset
 	}
 	s.lines = append(s.lines, laidLine{
-		text:        renderLine(s.cur, s.pal),
+		text:        s.line.finish(),
 		textOffset:  lineOffset,
 		visualWidth: s.curWidth,
-		links:       collectLinkRegions(s.cur),
+		links:       s.curLinks,
 		search:      s.curSearch,
 	})
-	s.cur, s.curSearch, s.curWidth, s.pendingSpace = nil, nil, 0, nil
-}
-
-func (s *wrapState) addSpace(tok wrapToken) {
-	if s.curWidth <= 0 || s.pendingSpace != nil || len(tok.segs) == 0 {
-		return
-	}
-	seg := tok.segs[0]
-	s.pendingSpace = &seg
+	s.curLinks = nil
+	s.curSearch = nil
+	s.curWidth = 0
+	s.pendingSpace = styledSeg{}
 }
 
 func (s *wrapState) addWord(segs []styledSeg) {
 	wordW := wordWidth(segs)
 	spaceW := 0
-	if s.pendingSpace != nil && s.curWidth > 0 {
+	if s.pendingSpace.text != "" && s.curWidth > 0 {
 		spaceW = 1
 	}
 	switch {
 	case s.curWidth+spaceW+wordW <= s.availWidth:
-		s.appendFits(segs, spaceW, wordW)
+		if spaceW == 1 {
+			s.appendSeg(s.pendingSpace)
+		}
+		s.appendWord(segs)
 	case wordW <= s.availWidth:
-		s.appendFresh(segs, wordW)
+		s.flushPendingStreamSpace()
+		s.flushLine(0)
+		s.appendWord(segs)
 	default:
 		s.appendOversized(segs)
 	}
 }
 
-func (s *wrapState) appendSearchSegs(segs []styledSeg, startCol int) {
-	col := startCol
+func (s *wrapState) appendWord(segs []styledSeg) {
 	for _, seg := range segs {
-		w := uniseg.StringWidth(seg.text)
-		s.appendSearchText(seg.text, col, w)
-		col += w
+		s.appendSeg(seg)
 	}
+	s.pendingSpace = styledSeg{}
 }
 
-func (s *wrapState) appendFits(segs []styledSeg, spaceW, wordW int) {
-	if spaceW == 1 && s.pendingSpace != nil {
-		s.appendSearchText(s.pendingSpace.text, s.curWidth, 1)
-		s.cur = append(s.cur, *s.pendingSpace)
-		s.curWidth++
+func (s *wrapState) appendSeg(seg styledSeg) {
+	if s.line.text.Len() == 0 {
+		s.lineOffset = seg.offset
 	}
-	s.appendSearchSegs(segs, s.curWidth)
-	s.cur = append(s.cur, segs...)
-	s.curWidth += wordW
-	s.pendingSpace = nil
+	s.line.write(seg.sgrOpen, seg.text)
+	s.appendSearchText(seg.text, s.curWidth, seg.width)
+	if seg.dest != "" && seg.width > 0 {
+		s.appendLink(seg.dest, seg.width)
+	}
+	s.curWidth += seg.width
 }
 
-func (s *wrapState) appendFresh(segs []styledSeg, wordW int) {
-	s.flushPendingStreamSpace()
-	s.flushLine(0)
-	s.appendSearchSegs(segs, 0)
-	s.cur = slices.Clone(segs)
-	s.curWidth = wordW
+func (s *wrapState) appendLink(dest string, width int) {
+	if n := len(s.curLinks); n > 0 {
+		last := &s.curLinks[n-1]
+		if last.dest == dest && last.endCol == s.curWidth {
+			last.endCol += width
+			return
+		}
+	}
+	s.curLinks = append(s.curLinks, linkRegion{startCol: s.curWidth, endCol: s.curWidth + width, dest: dest})
 }
 
 func (s *wrapState) appendOversized(segs []styledSeg) {
@@ -560,7 +558,7 @@ func (s *wrapState) appendOversized(segs []styledSeg) {
 		s.flushPendingStreamSpace()
 		s.flushLine(0)
 	}
-	s.pendingSpace = nil
+	s.pendingSpace = styledSeg{}
 	for _, seg := range segs {
 		state := -1
 		pos := seg.offset
@@ -571,9 +569,7 @@ func (s *wrapState) appendOversized(segs []styledSeg) {
 			if s.curWidth > 0 && s.curWidth+w > s.availWidth {
 				s.flushLine(pos)
 			}
-			s.appendSearchText(cluster, s.curWidth, w)
-			s.cur = append(s.cur, styledSeg{text: cluster, sgrOpen: seg.sgrOpen, dest: seg.dest, offset: pos})
-			s.curWidth += w
+			s.appendSeg(styledSeg{text: cluster, sgrOpen: seg.sgrOpen, dest: seg.dest, offset: pos, width: w})
 			pos += len(cluster)
 			rem = rest
 		}
@@ -581,7 +577,7 @@ func (s *wrapState) appendOversized(segs []styledSeg) {
 }
 
 func (s *wrapState) finish() []laidLine {
-	if len(s.cur) > 0 {
+	if s.line.text.Len() > 0 {
 		s.flushLine(0)
 	}
 	if s.streamIdx >= 0 {
@@ -590,54 +586,59 @@ func (s *wrapState) finish() []laidLine {
 	return s.lines
 }
 
-func wrapTokens(tokens []wrapToken, availWidth int, pal palette, si *searchIndex) []laidLine {
-	streamIdx := -1
-	if len(tokens) > 0 {
-		streamIdx = si.addStream("")
-	}
-	state := &wrapState{availWidth: availWidth, pal: pal, searchIdx: si, streamIdx: streamIdx}
-	for _, tok := range tokens {
-		switch tok.kind {
-		case tokBreak:
-			state.flushLine(tok.offset)
-			if state.streamIdx >= 0 {
-				state.streamBuf.WriteByte('\n')
-			}
-		case tokSpace:
-			state.addSpace(tok)
-		case tokWord:
-			state.addWord(tok.segs)
-		default:
-		}
-	}
-	return state.finish()
-}
-
 func wordWidth(segs []styledSeg) int {
 	width := 0
 	for _, seg := range segs {
-		width += uniseg.StringWidth(seg.text)
+		width += seg.width
 	}
 	return width
 }
 
-func renderLine(segs []styledSeg, pal palette) string {
-	if len(segs) == 0 {
-		return ""
+func cellWidth(text string) int {
+	if isPrintableASCII(text) {
+		return len(text)
 	}
-	var b strings.Builder
-	group := segs[0]
-	var groupText strings.Builder
-	groupText.WriteString(group.text)
-	for _, seg := range segs[1:] {
-		if seg.sgrOpen == group.sgrOpen {
-			groupText.WriteString(seg.text)
-			continue
+	return uniseg.StringWidth(text)
+}
+
+func isPrintableASCII(text string) bool {
+	for i := range len(text) {
+		if text[i] < ' ' || text[i] >= 0x7f {
+			return false
 		}
-		b.WriteString(pal.apply(group.sgrOpen, groupText.String()))
-		group, groupText = seg, strings.Builder{}
-		groupText.WriteString(seg.text)
 	}
-	b.WriteString(pal.apply(group.sgrOpen, groupText.String()))
-	return b.String()
+	return true
+}
+
+type styledLine struct {
+	text strings.Builder
+	open string
+	base string
+}
+
+func (l *styledLine) write(open, text string) {
+	if text == "" {
+		return
+	}
+	if l.open != open {
+		l.endStyle()
+		l.text.WriteString(open)
+		l.open = open
+	}
+	l.text.WriteString(text)
+}
+
+func (l *styledLine) endStyle() {
+	if l.open != "" {
+		l.text.WriteString(sgrReset)
+		l.text.WriteString(l.base)
+	}
+}
+
+func (l *styledLine) finish() string {
+	l.endStyle()
+	text := l.text.String()
+	l.text.Reset()
+	l.open = ""
+	return text
 }

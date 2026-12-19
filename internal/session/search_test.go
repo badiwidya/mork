@@ -590,6 +590,32 @@ func TestSearchEnforcesGraphemeBoundaries(t *testing.T) {
 	})
 }
 
+func TestSearchRevealsOffscreenCodeAcrossContinuation(t *testing.T) {
+	t.Parallel()
+
+	doc := strings.Repeat("Intro\n\n", 6) + "```go\nreturn 123\n```"
+	s := session.New([]byte(doc), 11, 5)
+	typeSearch(t, s, "return 123")
+	wantStatusContains(t, s, "1/1")
+
+	var first, cont bool
+	for _, line := range s.VisibleLines() {
+		const active = "\x1b[1;43;30m"
+		plain := stripANSI(line)
+		first = first || strings.Contains(plain, "│ return 12") && strings.Contains(line, active)
+		cont = cont || strings.Contains(plain, "│ ↳ 3") && strings.Contains(line, active)
+	}
+	if !first || !cont {
+		t.Fatalf("want active match across both code rows, got %q", s.VisibleLines())
+	}
+
+	s.Resize(20, 5)
+	wantStatusContains(t, s, "1/1")
+	if got := stripANSI(joinedVisible(s)); !strings.Contains(got, "│ return 123") {
+		t.Fatalf("want match on one line after resize, got %q", got)
+	}
+}
+
 func TestSearchCodeBlockHighlightContrastAcrossThemes(t *testing.T) {
 	t.Parallel()
 

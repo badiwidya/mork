@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/rivo/uniseg"
 	"github.com/yuin/goldmark/ast"
 	extast "github.com/yuin/goldmark/extension/ast"
 )
@@ -193,7 +192,7 @@ func tableCellWidth(spans []inlineSpan) int {
 			lineWidth = 0
 			continue
 		}
-		lineWidth += uniseg.StringWidth(span.text)
+		lineWidth += cellWidth(span.text)
 	}
 	return max(maxWidth, lineWidth)
 }

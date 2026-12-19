@@ -52,21 +52,15 @@ func appendSearchFrag(frags []searchFrag, frag searchFrag) []searchFrag {
 	return append(frags, frag)
 }
 
+// shiftSearchFrags mutates search fragments owned by the caller.
 func shiftSearchFrags(frags []searchFrag, delta int) []searchFrag {
-	if len(frags) == 0 || delta == 0 {
-		return frags
-	}
-	out := make([]searchFrag, len(frags))
-	for i, f := range frags {
-		out[i] = searchFrag{
-			streamIdx: f.streamIdx,
-			startByte: f.startByte,
-			endByte:   f.endByte,
-			startCol:  f.startCol + delta,
-			endCol:    f.endCol + delta,
+	if delta != 0 {
+		for i := range frags {
+			frags[i].startCol += delta
+			frags[i].endCol += delta
 		}
 	}
-	return out
+	return frags
 }
 
 type searchMode uint8

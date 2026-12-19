@@ -434,6 +434,7 @@ func (s *Session) VisibleLines() []string {
 	}
 	start := min(s.offset, len(s.layout.lines))
 	end := min(start+vh, len(s.layout.lines))
+	s.highlightVisibleCode(start, end)
 	docLines := s.layout.lines[start:end]
 	if s.search.active() {
 		docLines = s.highlightVisibleLines(docLines, start)

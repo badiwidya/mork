@@ -1,6 +1,8 @@
 package session
 
 import (
+	"slices"
+	"sort"
 	"strings"
 
 	"github.com/alecthomas/chroma/v2"
@@ -12,8 +14,10 @@ import (
 )
 
 type codeData struct {
-	language string
-	lines    []string
+	language       string
+	lines          []string
+	highlighted    [][]codeSpan
+	deferHighlight bool
 }
 
 type codeSpan struct {
@@ -45,9 +49,15 @@ type codeFrame struct {
 
 func (e *blockExtractor) extractFencedCodeBlock(n *ast.FencedCodeBlock) {
 	lang := strings.TrimSpace(sanitize.Diagnostic(string(n.Language(e.src))))
+	lines := e.segmentLines(n.Lines())
+	// Token boundaries can split grapheme clusters. For these lines, keep the
+	// token-aware layout so a later style change cannot move any cell.
+	deferHighlight := lang != "" && len(lines) > 0 && !slices.ContainsFunc(lines, func(line string) bool {
+		return !isPrintableASCII(line)
+	})
 	e.addBlock(block{
 		kind: blockCode,
-		code: &codeData{language: lang, lines: e.segmentLines(n.Lines())},
+		code: &codeData{language: lang, lines: lines, deferHighlight: deferHighlight},
 	})
 }
 
@@ -93,16 +103,17 @@ func collectCodeSpans(it chroma.Iterator, lineCount int) [][]codeSpan {
 		if lineIdx >= lineCount {
 			break
 		}
-		for i, part := range strings.Split(tok.Value, "\n") {
-			if i > 0 {
-				lineIdx++
-			}
-			if lineIdx >= lineCount {
-				break
-			}
+		rest := tok.Value
+		for lineIdx < lineCount {
+			part, tail, newline := strings.Cut(rest, "\n")
 			if part != "" {
 				out[lineIdx] = append(out[lineIdx], codeSpan{text: part, tokenType: tok.Type})
 			}
+			if !newline {
+				break
+			}
+			lineIdx++
+			rest = tail
 		}
 	}
 	return out
@@ -135,7 +146,9 @@ func layoutCodeBlock(c *codeData, availWidth int, pal palette, si *searchIndex) 
 	out := make([]laidLine, 0, len(c.lines)+2)
 	out = append(out, codeTopBorder(c.language, availWidth, pal, si))
 	frame := newCodeFrame(availWidth, pal)
-	highlighted := highlightCodeLines(c.language, c.lines)
+	if c.highlighted == nil && c.language != "" && !c.deferHighlight {
+		c.highlighted = highlightCodeLines(c.language, c.lines)
+	}
 	streamIdx := -1
 	if len(c.lines) > 0 {
 		streamIdx = si.addStream(strings.Join(c.lines, "\n"))
@@ -144,8 +157,14 @@ func layoutCodeBlock(c *codeData, availWidth int, pal palette, si *searchIndex) 
 	offset := 1
 	searchOffset := 0
 	for i, line := range c.lines {
+		var spans []codeSpan
+		if c.highlighted != nil {
+			spans = c.highlighted[i]
+		} else if line != "" {
+			spans = []codeSpan{{text: line, tokenType: chroma.None}}
+		}
 		chunks := wrapCodeLine(
-			highlighted[i],
+			spans,
 			codeWrapLimits{first: frame.codeW, cont: frame.contW},
 			offset,
 			streamIdx,
@@ -168,6 +187,68 @@ func layoutCodeBlock(c *codeData, availWidth int, pal palette, si *searchIndex) 
 		visualWidth: availWidth,
 	})
 	return out
+}
+
+type pendingCodeBlock struct {
+	blockIdx int
+	start    int
+	end      int
+}
+
+func (s *Session) highlightVisibleCode(start, end int) {
+	l := &s.layout
+	pending := l.pendingCode
+	if len(pending) == 0 || start == end || end <= pending[0].start {
+		return
+	}
+	first := sort.Search(len(pending), func(i int) bool { return pending[i].end > start })
+	for _, span := range pending[first:] {
+		if span.start >= end {
+			break
+		}
+		b := s.doc.blocks[span.blockIdx]
+		if b.code.highlighted == nil {
+			l.highlightCodeBlock(b, span)
+		}
+	}
+}
+
+func (l *layout) highlightCodeBlock(b block, span pendingCodeBlock) {
+	c := b.code
+	c.highlighted = highlightCodeLines(c.language, c.lines)
+	// A lexer must preserve the source bytes for the eager layout's offsets
+	// to remain valid. Keep the plain rendering if its output differs.
+	if !codeSpansMatchSource(c.highlighted, c.lines) {
+		c.highlighted = plainCodeLines(c.lines)
+		return
+	}
+
+	pal := paletteForTheme(l.theme)
+	contentWidth := l.contentWidth()
+	leftMargin := (l.width - contentWidth) / 2
+	margin := strings.Repeat(" ", leftMargin)
+	rows := l.lines[span.start:span.end]
+	var scratch searchIndex
+	for i, line := range layoutBlock(b, contentWidth, pal, &scratch) {
+		if line.text != "" {
+			rows[i] = renderLayoutLine(line, pal, margin, l.width)
+		}
+	}
+}
+
+func codeSpansMatchSource(highlighted [][]codeSpan, lines []string) bool {
+	for i, line := range lines {
+		for _, span := range highlighted[i] {
+			if !strings.HasPrefix(line, span.text) {
+				return false
+			}
+			line = line[len(span.text):]
+		}
+		if line != "" {
+			return false
+		}
+	}
+	return true
 }
 
 func codeTopBorder(language string, availWidth int, pal palette, si *searchIndex) laidLine {
@@ -257,50 +338,52 @@ func wrapCodeLine(spans []codeSpan, limits codeWrapLimits, baseOffset, streamIdx
 	if len(spans) == 0 {
 		return []codeChunk{{text: "", textOffset: baseOffset}}
 	}
+	// Preserve grapheme state across token boundaries on Unicode lines.
+	ascii := !slices.ContainsFunc(spans, func(span codeSpan) bool {
+		return !isPrintableASCII(span.text)
+	})
 	var chunks []codeChunk
-	var cur []styledSeg
-	curW := 0
-	limit := limits.first
-	isCont := false
-	pos := baseOffset
-	chunkOffset := baseOffset
-	searchPos := searchOffset
-	chunkSearch := searchOffset
+	line := styledLine{base: pal.baseOpen()}
+	curW, limit := 0, limits.first
+	pos, chunkStart := 0, 0
 	state := -1
 	flush := func() {
 		chunks = append(chunks, codeChunk{
-			text:        renderLine(cur, pal),
-			textOffset:  chunkOffset,
+			text:        line.finish(),
+			textOffset:  baseOffset + chunkStart,
 			visualWidth: curW,
 			search: appendSearchFrag(nil, searchFrag{
 				streamIdx: streamIdx,
-				startByte: chunkSearch,
-				endByte:   searchPos,
+				startByte: searchOffset + chunkStart,
+				endByte:   searchOffset + pos,
 				startCol:  0,
 				endCol:    curW,
 			}),
-			isCont: isCont,
+			isCont: len(chunks) > 0,
 		})
-		cur, curW = nil, 0
+		curW, limit, chunkStart = 0, limits.cont, pos
 	}
 	for _, span := range spans {
 		sgrOpen := pal.codeSGR(codeTokenFG(span.tokenType, pal))
 		rem := span.text
 		for rem != "" {
-			cluster, rest, w, newState := uniseg.FirstGraphemeClusterInString(rem, state)
-			state = newState
-			if curW > 0 && curW+w > limit {
-				flush()
-				isCont = true
-				limit = limits.cont
-				chunkOffset = pos
-				chunkSearch = searchPos
+			var text string
+			var w int
+			if ascii {
+				if curW == limit {
+					flush()
+				}
+				w = min(len(rem), limit-curW)
+				text, rem = rem[:w], rem[w:]
+			} else {
+				text, rem, w, state = uniseg.FirstGraphemeClusterInString(rem, state)
+				if curW > 0 && curW+w > limit {
+					flush()
+				}
 			}
-			cur = append(cur, styledSeg{text: cluster, sgrOpen: sgrOpen, offset: pos})
+			line.write(sgrOpen, text)
 			curW += w
-			pos += len(cluster)
-			searchPos += len(cluster)
-			rem = rest
+			pos += len(text)
 		}
 	}
 	flush()
