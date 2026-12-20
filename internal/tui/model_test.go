@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	tea "charm.land/bubbletea/v2"
 	uv "github.com/charmbracelet/ultraviolet"
@@ -184,9 +185,8 @@ func TestRunExitsImmediatelyOnQ(t *testing.T) {
 	}
 }
 
-func TestModelInlineImageProtocols(t *testing.T) {
-	t.Parallel()
-
+func imageFixtureDir(t *testing.T) string {
+	t.Helper()
 	dir := t.TempDir()
 	var data bytes.Buffer
 	if err := png.Encode(&data, image.NewRGBA(image.Rect(0, 0, 200, 100))); err != nil {
@@ -195,6 +195,128 @@ func TestModelInlineImageProtocols(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "a.png"), data.Bytes(), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	return dir
+}
+
+func scrollingImageModel(t *testing.T, protocol tea.ImageProtocol) tui.Model {
+	t.Helper()
+	s := session.New([]byte("![alt](a.png)\n\n"+strings.Repeat("more\n\n", 10)), 0, 0)
+	s.SetBaseDir(imageFixtureDir(t))
+	s.SetImageMode(config.ImageModeAuto)
+	m := updateNoCmd(t, tui.NewModel(s), tea.WindowSizeMsg{Width: 40, Height: 10})
+	return updateNoCmd(t, m, tea.ImageSupportMsg{Protocol: protocol, CellWidth: 10, CellHeight: 20})
+}
+
+func wantImageClip(t *testing.T, m tui.Model, want image.Rectangle) tea.Image {
+	t.Helper()
+	imgs := m.View().Images
+	if len(imgs) != 1 || imgs[0].Clip == nil || *imgs[0].Clip != want {
+		t.Fatalf("View().Images = %+v, want one image clipped to %v", imgs, want)
+	}
+	return imgs[0]
+}
+
+func TestModelSixelScrollDefersRedraw(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		m := scrollingImageModel(t, tea.ImageProtocolSixel)
+		viewport := image.Rect(0, 0, 40, 9)
+		before := wantImageClip(t, m, viewport)
+		m, cmd := updateModel(t, m, keyMsg('j'))
+		during := wantImageClip(t, m, image.Rectangle{})
+		if during.Image == nil || during.Key != before.Key || during.Width != before.Width ||
+			during.Height != before.Height || during.Fit != before.Fit || during.Y != -1 {
+			t.Fatalf("scroll did not retain the image at its new position: %+v", during)
+		}
+		if cmd == nil {
+			t.Fatal("scroll did not schedule a redraw")
+		}
+		m = updateNoCmd(t, m, cmd())
+		wantImageClip(t, m, viewport)
+	})
+}
+
+func TestModelSixelIgnoresStaleRedraw(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		m := scrollingImageModel(t, tea.ImageProtocolSixel)
+		m, first := updateModel(t, m, keyMsg('j'))
+		m, second := updateModel(t, m, keyMsg('j'))
+		if first == nil || second == nil {
+			t.Fatal("each scroll should schedule a redraw")
+		}
+		m = updateNoCmd(t, m, first())
+		wantImageClip(t, m, image.Rectangle{})
+		m = updateNoCmd(t, m, second())
+		wantImageClip(t, m, image.Rect(0, 0, 40, 9))
+	})
+}
+
+func TestModelInlineImageImmediateKeys(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name     string
+		protocol tea.ImageProtocol
+		key      rune
+		wantY    int
+	}{
+		{"sixel at top", tea.ImageProtocolSixel, 'k', 0},
+		{"kitty scroll", tea.ImageProtocolKitty, 'j', -1},
+		{"iterm scroll", tea.ImageProtocolITerm2, 'j', -1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			m := scrollingImageModel(t, tt.protocol)
+			m = updateNoCmd(t, m, keyMsg(tt.key))
+			img := wantImageClip(t, m, image.Rect(0, 0, 40, 9))
+			if img.Y != tt.wantY {
+				t.Fatalf("image Y = %d, want %d", img.Y, tt.wantY)
+			}
+		})
+	}
+}
+
+func TestModelSixelResizeDefersRedraw(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		m := scrollingImageModel(t, tea.ImageProtocolSixel)
+		m, cmd := updateModel(t, m, tea.WindowSizeMsg{Width: 30, Height: 10})
+		wantImageClip(t, m, image.Rectangle{})
+		if cmd == nil {
+			t.Fatal("resize did not schedule a redraw")
+		}
+		m = updateNoCmd(t, m, cmd())
+		wantImageClip(t, m, image.Rect(0, 0, 30, 9))
+	})
+}
+
+func TestModelSixelOffscreenNeedsNoRedraw(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		m := scrollingImageModel(t, tea.ImageProtocolSixel)
+		m, _ = updateModel(t, m, keyMsg('j'))
+		wantImageClip(t, m, image.Rectangle{})
+		m = updateNoCmd(t, m, keyMsg('G'))
+		if imgs := m.View().Images; len(imgs) != 0 {
+			t.Fatalf("View().Images = %+v, want no images at end", imgs)
+		}
+	})
+}
+
+func TestModelSixelSwitchProtocolDuringScroll(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		m := scrollingImageModel(t, tea.ImageProtocolSixel)
+		m, _ = updateModel(t, m, keyMsg('j'))
+		wantImageClip(t, m, image.Rectangle{})
+		m = updateNoCmd(t, m, tea.ImageSupportMsg{Protocol: tea.ImageProtocolKitty, CellWidth: 10, CellHeight: 20})
+		wantImageClip(t, m, image.Rect(0, 0, 40, 9))
+	})
+}
+
+func TestModelInlineImageProtocols(t *testing.T) {
+	t.Parallel()
+	dir := imageFixtureDir(t)
 
 	for _, tt := range []struct {
 		name       string

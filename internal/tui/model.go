@@ -1,9 +1,11 @@
 package tui
 
 import (
+	"image"
 	"io"
 	"slices"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	uv "github.com/charmbracelet/ultraviolet"
@@ -12,6 +14,12 @@ import (
 	"github.com/badiwidya/mdr/internal/session"
 	"github.com/badiwidya/mdr/internal/watch"
 )
+
+const sixelSettleDelay = 80 * time.Millisecond
+
+type sixelSettleMsg struct {
+	gen uint64
+}
 
 type reloadMsg struct {
 	gen uint64
@@ -41,7 +49,10 @@ type watchState struct {
 type Model struct {
 	session         *session.Session
 	watcher         *watchState
+	imageProtocol   tea.ImageProtocol
+	sixelSettleGen  uint64
 	sixelAdvertised bool
+	sixelDeferred   bool
 }
 
 func NewModel(s *session.Session, opts ...Option) Model {
@@ -115,6 +126,11 @@ func waitReloadCmd(gen uint64, ch <-chan watch.Result) tea.Cmd {
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case sixelSettleMsg:
+		if msg.gen == m.sixelSettleGen {
+			m.sixelDeferred = false
+		}
+		return m, nil
 	case reloadMsg:
 		if m.watcher == nil || msg.gen != m.watcher.gen || m.watcher.path == "" || m.session.FilePath() != m.watcher.path {
 			return m, nil
@@ -123,6 +139,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.session.ReloadFailed(msg.Err)
 		} else {
 			m.session.Reload(msg.Content)
+			m = m.cancelSixelDeferral()
 		}
 		return m, waitReloadCmd(m.watcher.gen, m.watcher.reloads)
 	case uv.PrimaryDeviceAttributesEvent:
@@ -130,31 +147,96 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.sixelAdvertised = slices.Contains(msg, 4)
 		return m, nil
 	case tea.ImageSupportMsg:
-		m.session.SetTerminalImageSupport(m.imageProtocolSupported(msg.Protocol), msg.CellWidth, msg.CellHeight)
-		return m, nil
+		return m.setImageSupport(msg), nil
 	case tea.WindowSizeMsg:
+		before := m.sixelVisibleImages()
 		m.session.Resize(msg.Width, msg.Height)
-		return m, nil
+		return m.deferSixelIfMoved(before)
 	case tea.KeyPressMsg:
 		key := msg.String()
 		if key == "ctrl+c" {
 			m.stopWatcher()
 			return m, tea.Quit
 		}
+		before := m.sixelVisibleImages()
 		if m.session.HandleKey(key) {
 			m.stopWatcher()
 			return m, tea.Quit
 		}
-		return m, m.syncWatcher()
+		watchCmd := m.syncWatcher()
+		m, settleCmd := m.deferSixelIfMoved(before)
+		return m, tea.Batch(watchCmd, settleCmd)
 	case tea.MouseClickMsg:
 		if msg.Button != tea.MouseLeft {
 			return m, nil
 		}
 		m.session.HandleClick(msg.X, msg.Y)
-		return m, m.syncWatcher()
+		return m.cancelSixelDeferral(), m.syncWatcher()
 	default:
 		return m, nil
 	}
+}
+
+func (m Model) cancelSixelDeferral() Model {
+	m.sixelDeferred = false
+	m.sixelSettleGen++
+	return m
+}
+
+func (m Model) sixelVisibleImages() []session.InlineImage {
+	if m.imageProtocol != tea.ImageProtocolSixel {
+		return nil
+	}
+	return m.session.VisibleImages()
+}
+
+func (m Model) deferSixelIfMoved(before []session.InlineImage) (Model, tea.Cmd) {
+	if m.imageProtocol != tea.ImageProtocolSixel {
+		return m, nil
+	}
+	after := m.session.VisibleImages()
+	if len(after) == 0 {
+		return m.cancelSixelDeferral(), nil
+	}
+	if !inlineImagesMoved(before, after) {
+		return m, nil
+	}
+	m.sixelDeferred = true
+	m.sixelSettleGen++
+	return m, sixelSettleCmd(m.sixelSettleGen)
+}
+
+func sixelSettleCmd(gen uint64) tea.Cmd {
+	return tea.Tick(sixelSettleDelay, func(time.Time) tea.Msg {
+		return sixelSettleMsg{gen: gen}
+	})
+}
+
+func inlineImagesMoved(before, after []session.InlineImage) bool {
+	if len(before) != len(after) {
+		return true
+	}
+	for i, a := range before {
+		b := after[i]
+		if a.Key != b.Key || a.X != b.X || a.Y != b.Y ||
+			a.Width != b.Width || a.Height != b.Height || a.Clip != b.Clip {
+			return true
+		}
+	}
+	return false
+}
+
+func (m Model) setImageSupport(msg tea.ImageSupportMsg) Model {
+	supported := m.imageProtocolSupported(msg.Protocol)
+	m.imageProtocol = msg.Protocol
+	if !supported {
+		m.imageProtocol = tea.ImageProtocolAuto
+	}
+	m.session.SetTerminalImageSupport(supported, msg.CellWidth, msg.CellHeight)
+	if m.imageProtocol != tea.ImageProtocolSixel {
+		return m.cancelSixelDeferral()
+	}
+	return m
 }
 
 func (m Model) imageProtocolSupported(protocol tea.ImageProtocol) bool {
@@ -192,11 +274,17 @@ func (m Model) View() tea.View {
 
 	view.Content = strings.Join(rows, "\n")
 	for _, img := range m.session.VisibleImages() {
+		clip := img.Clip
+		if m.sixelDeferred {
+			// An empty clip skips Sixel encoding but lets Bubble Tea reuse
+			// the fitted canvas and encoded sequences when movement stops.
+			clip = image.Rectangle{}
+		}
 		view.Images = append(view.Images, tea.Image{
 			Image: img.Image, Key: img.Key,
 			X: img.X, Y: img.Y,
 			Width: img.Width, Height: img.Height,
-			Fit: tea.FitContain, Clip: &img.Clip,
+			Fit: tea.FitContain, Clip: &clip,
 		})
 	}
 	return view
