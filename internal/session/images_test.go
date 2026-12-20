@@ -1,7 +1,11 @@
 package session_test
 
 import (
+	"bytes"
+	"compress/zlib"
+	"encoding/binary"
 	"fmt"
+	"hash/crc32"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -422,6 +426,7 @@ func TestInlineImagesKeepIneligiblePlaceholders(t *testing.T) {
 	dir := t.TempDir()
 	writeInlineFixture(t, filepath.Join(dir, "a.png"), 20, 20, color.White)
 	writeInlineFixture(t, filepath.Join(dir, "wide.png"), 4097, 1, color.White)
+	writeGray16PNG(t, filepath.Join(dir, "deep.png"), 4096, 2049)
 	writeInlineFixture(t, filepath.Join(dir, "large.png"), 20, 20, color.White)
 	if err := os.Truncate(filepath.Join(dir, "large.png"), (20<<20)+1); err != nil {
 		t.Fatal(err)
@@ -446,6 +451,8 @@ func TestInlineImagesKeepIneligiblePlaceholders(t *testing.T) {
 
 ![Wide](wide.png)
 
+![Deep](deep.png)
+
 ![Large](large.png)
 
 ![Corrupt](corrupt.png)
@@ -461,8 +468,47 @@ func TestInlineImagesKeepIneligiblePlaceholders(t *testing.T) {
 	if len(s.VisibleImages()) != 0 {
 		t.Fatal("ineligible image rendered inline")
 	}
-	for _, label := range []string{"Mixed", "Wrapped", "Same destination", "HTML table", "HTML anchor", "Table", "Wide", "Large", "Corrupt", "Format", "Vector"} {
+	for _, label := range []string{"Mixed", "Wrapped", "Same destination", "HTML table", "HTML anchor", "Table", "Wide", "Deep", "Large", "Corrupt", "Format", "Vector"} {
 		imageWantTextContains(t, s, "[image: "+label+"]")
+	}
+}
+
+// Keep the PNG decodable so a missing budget check would render it. Compress
+// repeated blank rows directly to avoid allocating and filtering the full image.
+func writeGray16PNG(t *testing.T, path string, width, height int) {
+	t.Helper()
+	var data bytes.Buffer
+	w, err := zlib.NewWriterLevel(&data, zlib.BestSpeed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := make([]byte, 1+2*width) // filter byte and 16-bit grayscale samples
+	for range height {
+		if _, err := w.Write(row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	pngData := []byte("\x89PNG\r\n\x1a\n")
+	chunk := func(name string, payload []byte) {
+		pngData = binary.BigEndian.AppendUint32(pngData, uint32(len(payload)))
+		start := len(pngData)
+		pngData = append(pngData, name...)
+		pngData = append(pngData, payload...)
+		pngData = binary.BigEndian.AppendUint32(pngData, crc32.ChecksumIEEE(pngData[start:]))
+	}
+	var header [13]byte
+	binary.BigEndian.PutUint32(header[:4], uint32(width))
+	binary.BigEndian.PutUint32(header[4:8], uint32(height))
+	header[8] = 16
+	chunk("IHDR", header[:])
+	chunk("IDAT", data.Bytes())
+	chunk("IEND", nil)
+	if err := os.WriteFile(path, pngData, 0o600); err != nil {
+		t.Fatal(err)
 	}
 }
 
