@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/badiwidya/mdr/internal/source"
+	"github.com/badiwidya/mork/internal/source"
 )
 
 func writeTempFile(t *testing.T, name string, content []byte) string {

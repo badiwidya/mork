@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/badiwidya/mdr/internal/sanitize"
+	"github.com/badiwidya/mork/internal/sanitize"
 )
 
 const launcherBin = "xdg-open"

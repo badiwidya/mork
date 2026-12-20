@@ -11,9 +11,9 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/badiwidya/mdr/internal/session"
-	"github.com/badiwidya/mdr/internal/tui"
-	"github.com/badiwidya/mdr/internal/watch"
+	"github.com/badiwidya/mork/internal/session"
+	"github.com/badiwidya/mork/internal/tui"
+	"github.com/badiwidya/mork/internal/watch"
 )
 
 const tuiPerfSize100KB = 100 * 1024

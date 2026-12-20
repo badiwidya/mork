@@ -1,4 +1,4 @@
-module github.com/badiwidya/mdr
+module github.com/badiwidya/mork
 
 go 1.27.4
 

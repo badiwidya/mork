@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/badiwidya/mdr/internal/config"
+	"github.com/badiwidya/mork/internal/config"
 )
 
 func TestCodeHighlightingOnFirstVisibility(t *testing.T) {

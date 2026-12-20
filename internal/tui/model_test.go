@@ -13,9 +13,9 @@ import (
 	tea "charm.land/bubbletea/v2"
 	uv "github.com/charmbracelet/ultraviolet"
 
-	"github.com/badiwidya/mdr/internal/config"
-	"github.com/badiwidya/mdr/internal/session"
-	"github.com/badiwidya/mdr/internal/tui"
+	"github.com/badiwidya/mork/internal/config"
+	"github.com/badiwidya/mork/internal/session"
+	"github.com/badiwidya/mork/internal/tui"
 )
 
 func updateModel(t *testing.T, m tui.Model, msg tea.Msg) (tui.Model, tea.Cmd) {

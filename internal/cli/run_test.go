@@ -13,12 +13,12 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/badiwidya/mdr/internal/cli"
-	"github.com/badiwidya/mdr/internal/config"
-	"github.com/badiwidya/mdr/internal/sanitize"
-	"github.com/badiwidya/mdr/internal/session"
-	"github.com/badiwidya/mdr/internal/source"
-	"github.com/badiwidya/mdr/internal/tui"
+	"github.com/badiwidya/mork/internal/cli"
+	"github.com/badiwidya/mork/internal/config"
+	"github.com/badiwidya/mork/internal/sanitize"
+	"github.com/badiwidya/mork/internal/session"
+	"github.com/badiwidya/mork/internal/source"
+	"github.com/badiwidya/mork/internal/tui"
 )
 
 const (
@@ -173,7 +173,7 @@ func writeDoc(t *testing.T, name, content string) string {
 
 func writeConfig(t *testing.T, xdg, content string) {
 	t.Helper()
-	writeFile(t, filepath.Join(xdg, "mdr", "config.toml"), content)
+	writeFile(t, filepath.Join(xdg, "mork", "config.toml"), content)
 }
 
 func TestRunOpensExplicitMarkdownFile(t *testing.T) {
@@ -315,10 +315,18 @@ func TestRunRejectsBadArgsAndFiles(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name string
-		args func(t *testing.T) []string
+		name       string
+		args       func(t *testing.T) []string
+		wantStderr string
 	}{
-		{name: "too many args", args: func(t *testing.T) []string { t.Helper(); return []string{"a.md", "b.md"} }},
+		{
+			name: "too many args",
+			args: func(t *testing.T) []string {
+				t.Helper()
+				return []string{"a.md", "b.md"}
+			},
+			wantStderr: "mork: usage: mork [file.md | dir] (at most one path)\n",
+		},
 		{name: "missing file", args: func(t *testing.T) []string {
 			t.Helper()
 			return []string{filepath.Join(t.TempDir(), "missing.md")}
@@ -332,7 +340,10 @@ func TestRunRejectsBadArgsAndFiles(t *testing.T) {
 			t.Parallel()
 
 			env := newTestEnv(true, true)
-			env.assertFails(t, tt.args(t))
+			stderr := env.assertFails(t, tt.args(t))
+			if tt.wantStderr != "" && stderr != tt.wantStderr {
+				t.Errorf("stderr = %q, want %q", stderr, tt.wantStderr)
+			}
 		})
 	}
 }
@@ -372,7 +383,7 @@ func TestRunSessionErrors(t *testing.T) {
 		wantStderr string
 	}{
 		{name: "interrupted", runErr: tea.ErrInterrupted, wantStderr: ""},
-		{name: "generic sanitized", runErr: errors.New("boom\x1b[31m\nnext"), wantStderr: "mdr: boom next\n"},
+		{name: "generic sanitized", runErr: errors.New("boom\x1b[31m\nnext"), wantStderr: "mork: boom next\n"},
 	}
 
 	for _, tt := range tests {
@@ -469,11 +480,12 @@ func TestRunHelpAndVersionWithoutTerminal(t *testing.T) {
 	tests := []struct {
 		name     string
 		arg      string
+		prefix   string
 		contains []string
 	}{
-		{name: "long help", arg: "--help", contains: []string{"usage:", "mdr", "--help", "--version"}},
-		{name: "short help", arg: "-h", contains: []string{"usage:", "mdr", "--help", "--version"}},
-		{name: "version", arg: "--version", contains: []string{"mdr"}},
+		{name: "long help", arg: "--help", prefix: "usage: mork ", contains: []string{"--help", "--version"}},
+		{name: "short help", arg: "-h", prefix: "usage: mork ", contains: []string{"--help", "--version"}},
+		{name: "version", arg: "--version", prefix: "mork "},
 	}
 
 	for _, tt := range tests {
@@ -493,6 +505,9 @@ func TestRunHelpAndVersionWithoutTerminal(t *testing.T) {
 				t.Errorf("stderr = %q, want empty", env.stderr.String())
 			}
 			out := env.stdout.buf.String()
+			if !strings.HasPrefix(out, tt.prefix) {
+				t.Errorf("stdout = %q, want prefix %q", out, tt.prefix)
+			}
 			for _, want := range tt.contains {
 				if !strings.Contains(out, want) {
 					t.Errorf("stdout = %q, want containing %q", out, want)
@@ -976,11 +991,11 @@ func TestRunMissingConfigCreatesNothing(t *testing.T) {
 	env.setXDG(xdg)
 
 	env.assertSucceeds(t, []string{path})
-	if _, err := os.Stat(filepath.Join(xdg, "mdr", "config.toml")); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(xdg, "mork", "config.toml")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("config stat error = %v, want not exist", err)
 	}
-	if _, err := os.Stat(filepath.Join(xdg, "mdr")); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("mdr dir stat error = %v, want not exist", err)
+	if _, err := os.Stat(filepath.Join(xdg, "mork")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("mork dir stat error = %v, want not exist", err)
 	}
 	if cli.DefaultDeps().Getenv == nil || cli.DefaultDeps().UserHomeDir == nil {
 		t.Error("DefaultDeps() Getenv/UserHomeDir = nil, want os.Getenv/os.UserHomeDir")

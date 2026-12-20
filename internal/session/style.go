@@ -4,7 +4,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/badiwidya/mdr/internal/config"
+	"github.com/badiwidya/mork/internal/config"
 )
 
 type inlineStyle uint8

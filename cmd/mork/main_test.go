@@ -18,12 +18,12 @@ func buildBinary(t *testing.T, extraBuildArgs ...string) string {
 		t.Fatal(err)
 	}
 	root := filepath.Join(wd, "..", "..")
-	bin := filepath.Join(t.TempDir(), "mdr")
+	bin := filepath.Join(t.TempDir(), "mork")
 
 	args := make([]string, 0, 4+len(extraBuildArgs))
 	args = append(args, "build")
 	args = append(args, extraBuildArgs...)
-	args = append(args, "-o", bin, "./cmd/mdr")
+	args = append(args, "-o", bin, "./cmd/mork")
 
 	cmd := exec.CommandContext(t.Context(), "go", args...)
 	cmd.Dir = root
@@ -77,15 +77,15 @@ func TestBinaryNonInteractiveStdoutClean(t *testing.T) {
 func TestBinaryHelpAndVersionWithoutTerminal(t *testing.T) {
 	t.Parallel()
 
-	bin := buildBinary(t, "-ldflags", "-X github.com/badiwidya/mdr/internal/cli.Version=v1.2.3")
+	bin := buildBinary(t, "-ldflags", "-X github.com/badiwidya/mork/internal/cli.Version=v1.2.3")
 
 	tests := []struct {
 		name string
 		arg  string
 		want string
 	}{
-		{name: "help", arg: "--help", want: "usage: mdr"},
-		{name: "version", arg: "--version", want: "mdr v1.2.3"},
+		{name: "help", arg: "--help", want: "usage: mork"},
+		{name: "version", arg: "--version", want: "mork v1.2.3"},
 	}
 
 	for _, tt := range tests {

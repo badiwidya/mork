@@ -8,13 +8,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/badiwidya/mdr/internal/config"
+	"github.com/badiwidya/mork/internal/config"
 )
 
 func writeConfigFile(t *testing.T, xdg, content string) {
 	t.Helper()
 
-	dir := filepath.Join(xdg, "mdr")
+	dir := filepath.Join(xdg, "mork")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -47,11 +47,63 @@ func TestLoadMissingConfigReturnsDefaultsAndCreatesNothing(t *testing.T) {
 	if want := config.Default(); cfg != want {
 		t.Errorf("Load() = %+v, want %+v", cfg, want)
 	}
-	if _, err := os.Stat(filepath.Join(xdg, "mdr", "config.toml")); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(xdg, "mork", "config.toml")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("config file stat error = %v, want not exist (no file or dir created)", err)
 	}
-	if _, err := os.Stat(filepath.Join(xdg, "mdr")); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("mdr dir stat error = %v, want not exist", err)
+	if _, err := os.Stat(filepath.Join(xdg, "mork")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("mork dir stat error = %v, want not exist", err)
+	}
+}
+
+func TestLoadIgnoresLegacyConfig(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name   string
+		useXDG bool
+	}{
+		{name: "XDG", useXDG: true},
+		{name: "home"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			home := t.TempDir()
+			root := filepath.Join(home, ".config")
+			xdg := ""
+			if tt.useXDG {
+				xdg = t.TempDir()
+				root = xdg
+			}
+
+			legacyDir := filepath.Join(root, "mdr")
+			if err := os.MkdirAll(legacyDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			legacyPath := filepath.Join(legacyDir, "config.toml")
+			const legacyContent = "max_width = 60\n"
+			if err := os.WriteFile(legacyPath, []byte(legacyContent), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			cfg, err := config.Load(getenvFor(xdg), homeFor(home))
+			if err != nil {
+				t.Fatalf("Load() error = %v, want nil", err)
+			}
+			if want := config.Default(); cfg != want {
+				t.Errorf("Load() = %+v, want %+v", cfg, want)
+			}
+			got, err := os.ReadFile(legacyPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != legacyContent {
+				t.Errorf("legacy config = %q, want %q", got, legacyContent)
+			}
+			if _, err := os.Stat(filepath.Join(root, "mork", "config.toml")); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("new config file stat error = %v, want not exist", err)
+			}
+		})
 	}
 }
 

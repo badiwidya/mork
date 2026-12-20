@@ -9,7 +9,7 @@ import (
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
 
-	"github.com/badiwidya/mdr/internal/sanitize"
+	"github.com/badiwidya/mork/internal/sanitize"
 )
 
 type htmlFrame struct {

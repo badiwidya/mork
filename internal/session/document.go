@@ -17,7 +17,7 @@ import (
 	"github.com/yuin/goldmark/text"
 	"github.com/yuin/goldmark/util"
 
-	"github.com/badiwidya/mdr/internal/sanitize"
+	"github.com/badiwidya/mork/internal/sanitize"
 )
 
 type blockKind uint8

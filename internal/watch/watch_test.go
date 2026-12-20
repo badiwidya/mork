@@ -11,7 +11,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/badiwidya/mdr/internal/source"
+	"github.com/badiwidya/mork/internal/source"
 )
 
 const (

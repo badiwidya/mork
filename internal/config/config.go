@@ -85,7 +85,7 @@ func ValidateMaxWidth(n int) error {
 func configPath(getenv func(string) string, userHomeDir func() (string, error)) string {
 	if getenv != nil {
 		if xdg := getenv("XDG_CONFIG_HOME"); xdg != "" {
-			return filepath.Join(xdg, "mdr", "config.toml")
+			return filepath.Join(xdg, "mork", "config.toml")
 		}
 	}
 	if userHomeDir == nil {
@@ -93,7 +93,7 @@ func configPath(getenv func(string) string, userHomeDir func() (string, error)) 
 	}
 	home, err := userHomeDir()
 	if err == nil && home != "" {
-		return filepath.Join(home, ".config", "mdr", "config.toml")
+		return filepath.Join(home, ".config", "mork", "config.toml")
 	}
 	return ""
 }

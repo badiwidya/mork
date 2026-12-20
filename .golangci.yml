@@ -91,7 +91,7 @@ formatters:
   settings:
     goimports:
       local-prefixes:
-        - github.com/badiwidya/mdr
+        - github.com/badiwidya/mork
     gofumpt:
       extra:
         group-params: true

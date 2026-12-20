@@ -8,8 +8,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/badiwidya/mdr/internal/session"
-	"github.com/badiwidya/mdr/internal/tui"
+	"github.com/badiwidya/mork/internal/session"
+	"github.com/badiwidya/mork/internal/tui"
 )
 
 func mouseLinkModel(t *testing.T) tui.Model {

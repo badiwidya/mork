@@ -9,7 +9,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/badiwidya/mdr/internal/session"
+	"github.com/badiwidya/mork/internal/session"
 )
 
 func TestSessionFirstViewport(t *testing.T) {

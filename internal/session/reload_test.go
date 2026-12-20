@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/badiwidya/mdr/internal/session"
+	"github.com/badiwidya/mork/internal/session"
 )
 
 func TestSessionReload(t *testing.T) {

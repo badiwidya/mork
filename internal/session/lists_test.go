@@ -8,7 +8,7 @@ import (
 
 	"github.com/rivo/uniseg"
 
-	"github.com/badiwidya/mdr/internal/session"
+	"github.com/badiwidya/mork/internal/session"
 )
 
 func TestListUnorderedAndOrderedMarkers(t *testing.T) {

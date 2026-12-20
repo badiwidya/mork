@@ -9,8 +9,8 @@ import (
 
 	"github.com/rivo/uniseg"
 
-	"github.com/badiwidya/mdr/internal/config"
-	"github.com/badiwidya/mdr/internal/session"
+	"github.com/badiwidya/mork/internal/config"
+	"github.com/badiwidya/mork/internal/session"
 )
 
 func tocLeftCell(line string) (string, bool) {

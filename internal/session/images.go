@@ -16,8 +16,8 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/badiwidya/mdr/internal/config"
-	"github.com/badiwidya/mdr/internal/sanitize"
+	"github.com/badiwidya/mork/internal/config"
+	"github.com/badiwidya/mork/internal/sanitize"
 )
 
 const (

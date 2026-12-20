@@ -1,11 +1,11 @@
-BINARY_NAME := mdr
+BINARY_NAME := mork
 BIN_DIR := bin
 GO := go
 
 .PHONY: build test lint fmt fmt-check deadcode check
 
 build:
-	$(GO) build -o $(BIN_DIR)/$(BINARY_NAME) ./cmd/mdr
+	$(GO) build -o $(BIN_DIR)/$(BINARY_NAME) ./cmd/mork
 
 test:
 	$(GO) test -race ./...

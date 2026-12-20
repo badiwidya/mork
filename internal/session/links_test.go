@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/badiwidya/mdr/internal/session"
+	"github.com/badiwidya/mork/internal/session"
 )
 
 func TestLinkRelativeNestedAndChaining(t *testing.T) {

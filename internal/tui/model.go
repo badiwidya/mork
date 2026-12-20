@@ -10,9 +10,9 @@ import (
 	tea "charm.land/bubbletea/v2"
 	uv "github.com/charmbracelet/ultraviolet"
 
-	"github.com/badiwidya/mdr/internal/config"
-	"github.com/badiwidya/mdr/internal/session"
-	"github.com/badiwidya/mdr/internal/watch"
+	"github.com/badiwidya/mork/internal/config"
+	"github.com/badiwidya/mork/internal/session"
+	"github.com/badiwidya/mork/internal/watch"
 )
 
 const sixelSettleDelay = 80 * time.Millisecond

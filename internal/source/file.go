@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/badiwidya/mdr/internal/sanitize"
+	"github.com/badiwidya/mork/internal/sanitize"
 )
 
 const MaxInputBytes int64 = 20 << 20

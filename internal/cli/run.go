@@ -12,13 +12,13 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/term"
 
-	"github.com/badiwidya/mdr/internal/config"
-	"github.com/badiwidya/mdr/internal/opener"
-	"github.com/badiwidya/mdr/internal/sanitize"
-	"github.com/badiwidya/mdr/internal/session"
-	"github.com/badiwidya/mdr/internal/source"
-	"github.com/badiwidya/mdr/internal/tui"
-	"github.com/badiwidya/mdr/internal/watch"
+	"github.com/badiwidya/mork/internal/config"
+	"github.com/badiwidya/mork/internal/opener"
+	"github.com/badiwidya/mork/internal/sanitize"
+	"github.com/badiwidya/mork/internal/session"
+	"github.com/badiwidya/mork/internal/source"
+	"github.com/badiwidya/mork/internal/tui"
+	"github.com/badiwidya/mork/internal/watch"
 )
 
 type Runner func(s *session.Session, input io.Reader, output io.Writer, opts ...tui.Option) error
@@ -102,13 +102,13 @@ func resolveArgs(deps Deps, fs *flag.FlagSet, flags flagValues) (config.Config, 
 	}
 	posArgs := fs.Args()
 	if len(posArgs) > 1 {
-		return config.Config{}, nil, errors.New("usage: mdr [file.md | dir] (at most one path)")
+		return config.Config{}, nil, errors.New("usage: mork [file.md | dir] (at most one path)")
 	}
 	return cfg, posArgs, nil
 }
 
 func Run(args []string, deps Deps) int {
-	fs := flag.NewFlagSet("mdr", flag.ContinueOnError)
+	fs := flag.NewFlagSet("mork", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 
 	flags := registerFlags(fs)
@@ -272,7 +272,7 @@ func currentWorkingDir(getwd func() (string, error)) (string, error) {
 }
 
 func writeUsage(w io.Writer) {
-	_, _ = fmt.Fprint(w, `usage: mdr [options] [file.md | dir]
+	_, _ = fmt.Fprint(w, `usage: mork [options] [file.md | dir]
 
 Open a Markdown file, a directory's README.md, piped standard input, or README.md in the working directory.
 
@@ -298,5 +298,5 @@ func isTerminalStream(stream any, isTerminal func(fd uintptr) bool) bool {
 }
 
 func writeError(w io.Writer, err error) {
-	_, _ = fmt.Fprintf(w, "mdr: %s\n", sanitize.Diagnostic(err.Error()))
+	_, _ = fmt.Fprintf(w, "mork: %s\n", sanitize.Diagnostic(err.Error()))
 }

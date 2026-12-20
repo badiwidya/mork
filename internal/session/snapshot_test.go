@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/badiwidya/mdr/internal/session"
+	"github.com/badiwidya/mork/internal/session"
 )
 
 func newSnapshotSession(t *testing.T, dir, content string, width int) *session.Session {

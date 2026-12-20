@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/badiwidya/mdr/internal/sanitize"
-	"github.com/badiwidya/mdr/internal/source"
+	"github.com/badiwidya/mork/internal/sanitize"
+	"github.com/badiwidya/mork/internal/source"
 )
 
 type linkKind uint8

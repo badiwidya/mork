@@ -9,9 +9,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/badiwidya/mdr/internal/config"
-	"github.com/badiwidya/mdr/internal/sanitize"
-	"github.com/badiwidya/mdr/internal/source"
+	"github.com/badiwidya/mork/internal/config"
+	"github.com/badiwidya/mork/internal/sanitize"
+	"github.com/badiwidya/mork/internal/source"
 )
 
 type visit struct {

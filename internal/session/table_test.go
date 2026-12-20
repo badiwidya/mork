@@ -9,9 +9,9 @@ import (
 
 	"github.com/rivo/uniseg"
 
-	"github.com/badiwidya/mdr/internal/config"
-	"github.com/badiwidya/mdr/internal/sanitize"
-	"github.com/badiwidya/mdr/internal/session"
+	"github.com/badiwidya/mork/internal/config"
+	"github.com/badiwidya/mork/internal/sanitize"
+	"github.com/badiwidya/mork/internal/session"
 )
 
 func sanitizedLines(lines []string) []string {

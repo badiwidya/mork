@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/badiwidya/mdr/internal/sanitize"
+	"github.com/badiwidya/mork/internal/sanitize"
 )
 
 func TestTextStripsTerminalControls(t *testing.T) {

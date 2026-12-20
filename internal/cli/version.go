@@ -6,11 +6,11 @@ import (
 	"runtime/debug"
 )
 
-// Version is overridden at build time via -ldflags "-X github.com/badiwidya/mdr/internal/cli.Version=...".
+// Version is overridden at build time via -ldflags "-X github.com/badiwidya/mork/internal/cli.Version=...".
 var Version = "dev"
 
 func writeVersion(w io.Writer) {
-	_, _ = fmt.Fprintf(w, "mdr %s\n", buildVersion())
+	_, _ = fmt.Fprintf(w, "mork %s\n", buildVersion())
 }
 
 func buildVersion() string {

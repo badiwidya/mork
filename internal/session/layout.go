@@ -7,7 +7,7 @@ import (
 
 	"github.com/rivo/uniseg"
 
-	"github.com/badiwidya/mdr/internal/config"
+	"github.com/badiwidya/mork/internal/config"
 )
 
 type lineAnchor struct {

@@ -10,7 +10,7 @@ import (
 	"github.com/rivo/uniseg"
 	"github.com/yuin/goldmark/ast"
 
-	"github.com/badiwidya/mdr/internal/sanitize"
+	"github.com/badiwidya/mork/internal/sanitize"
 )
 
 type codeData struct {
