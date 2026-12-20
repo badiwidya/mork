@@ -1,0 +1,37 @@
+version: 2
+project_name: mork
+
+before:
+  hooks:
+    - bash scripts/notices.sh
+
+builds:
+  - main: ./cmd/mork
+    binary: mork
+    env: [CGO_ENABLED=0]
+    goos: [linux]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w -X github.com/badiwidya/mork/internal/cli.Version={{ .Tag }}
+
+archives:
+  - formats: [tar.gz]
+    name_template: "mork_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    wrap_in_directory: true
+    files:
+      - LICENSE
+      - README.md
+      - src: bin/THIRD_PARTY_NOTICES
+        strip_parent: true
+
+checksum:
+  name_template: checksums.txt
+
+snapshot:
+  version_template: "{{ .Version }}"
+
+release:
+  github:
+    owner: badiwidya
+    name: mork

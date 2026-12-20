@@ -34,3 +34,9 @@ deadcode:
 	fi
 
 check: fmt-check lint deadcode test build
+
+.PHONY: release-snapshot
+release-snapshot: export GORELEASER_CURRENT_TAG ?= v1.0.0
+release-snapshot:
+	goreleaser release --snapshot --clean
+	bash scripts/check-release.sh "$$GORELEASER_CURRENT_TAG"
