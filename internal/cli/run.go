@@ -95,16 +95,31 @@ func resolveConfig(deps Deps, ov config.Overrides) (config.Config, error) {
 	return config.ApplyOverrides(base, ov)
 }
 
-func resolveArgs(deps Deps, fs *flag.FlagSet, flags flagValues) (config.Config, []string, error) {
-	cfg, err := resolveConfig(deps, flags.overrides(fs))
-	if err != nil {
-		return config.Config{}, nil, err
+var errExtraPath = errors.New("usage: mork [file.md | dir] (at most one path)")
+
+func parseArgs(fs *flag.FlagSet, args []string) ([]string, error) {
+	if err := fs.Parse(args); err != nil {
+		return nil, err
 	}
-	posArgs := fs.Args()
-	if len(posArgs) > 1 {
-		return config.Config{}, nil, errors.New("usage: mork [file.md | dir] (at most one path)")
+	rest := fs.Args()
+	if len(rest) <= 1 {
+		return rest, nil
 	}
-	return cfg, posArgs, nil
+
+	// Parse consumes the terminator. No option accepts "--" as a valid value.
+	consumed := len(args) - len(rest)
+	if consumed > 0 && args[consumed-1] == "--" {
+		return nil, errExtraPath
+	}
+
+	// Parse stops at the path. Reuse the flag set so later options win.
+	if err := fs.Parse(rest[1:]); err != nil {
+		return nil, err
+	}
+	if len(fs.Args()) != 0 {
+		return nil, errExtraPath
+	}
+	return rest[:1], nil
 }
 
 func Run(args []string, deps Deps) int {
@@ -113,7 +128,8 @@ func Run(args []string, deps Deps) int {
 
 	flags := registerFlags(fs)
 
-	if err := fs.Parse(args); err != nil {
+	posArgs, err := parseArgs(fs, args)
+	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			writeUsage(deps.Stdout)
 			return 0
@@ -126,7 +142,7 @@ func Run(args []string, deps Deps) int {
 		return 0
 	}
 
-	cfg, posArgs, err := resolveArgs(deps, fs, flags)
+	cfg, err := resolveConfig(deps, flags.overrides(fs))
 	if err != nil {
 		writeError(deps.Stderr, err)
 		return 1
@@ -272,9 +288,15 @@ func currentWorkingDir(getwd func() (string, error)) (string, error) {
 }
 
 func writeUsage(w io.Writer) {
-	_, _ = fmt.Fprint(w, `usage: mork [options] [file.md | dir]
+	_, _ = fmt.Fprint(w, `usage: mork [options] [file.md | dir] [options]
 
-Open a Markdown file, a directory's README.md, piped standard input, or README.md in the working directory.
+Read Markdown in the terminal.
+
+Examples:
+  mork docs/
+  mork --theme dark guide.md --width=80
+  mork -- -draft.md
+  git show HEAD:README.md | mork
 
 Options:
   -h, --help         Show this help message and exit

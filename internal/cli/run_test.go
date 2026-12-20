@@ -474,18 +474,57 @@ func TestRunMissingREADMEReportsAttemptedLocation(t *testing.T) {
 	}
 }
 
+func TestRunDashPrefixedPath(t *testing.T) {
+	t.Chdir(t.TempDir())
+	path := writeFile(t, "-draft.md", "Draft\n")
+	env := newTestEnv(true, true)
+	env.assertSucceeds(t, []string{"--images", "never", "--", path})
+	if got := env.captured.session.StatusLine(); !strings.Contains(got, path) {
+		t.Errorf("StatusLine() = %q, want %q", got, path)
+	}
+}
+
+func TestRunRejectsExtraArgsAfterTerminator(t *testing.T) {
+	t.Parallel()
+
+	path := writeDoc(t, "doc.md", "Guide\n")
+	for _, tt := range []struct {
+		name string
+		args []string
+	}{
+		{"help", []string{"--", path, "--help"}},
+		{"version", []string{"--theme", "dark", "--", path, "--version"}},
+		{"preference", []string{"--", path, "--width=80"}},
+		{"terminator after path", []string{path, "--", "-h"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			env := newTestEnv(true, true)
+			if got := env.assertFails(t, tt.args); !strings.Contains(got, "at most one path") {
+				t.Errorf("stderr = %q, want extra path diagnostic", got)
+			}
+		})
+	}
+}
+
 func TestRunHelpAndVersionWithoutTerminal(t *testing.T) {
 	t.Parallel()
 
+	xdg := t.TempDir()
+	writeConfig(t, xdg, "theme = [\n")
+	path := filepath.Join(xdg, "missing.md")
 	tests := []struct {
-		name     string
-		arg      string
-		prefix   string
-		contains []string
+		name   string
+		args   []string
+		prefix string
 	}{
-		{name: "long help", arg: "--help", prefix: "usage: mork ", contains: []string{"--help", "--version"}},
-		{name: "short help", arg: "-h", prefix: "usage: mork ", contains: []string{"--help", "--version"}},
-		{name: "version", arg: "--version", prefix: "mork "},
+		{"long help", []string{"--help", path}, "usage: mork "},
+		{"short help", []string{"-h", path}, "usage: mork "},
+		{"version", []string{"--version", path}, "mork "},
+		{"long help after path", []string{path, "--help"}, "usage: mork "},
+		{"short help after path", []string{path, "-h"}, "usage: mork "},
+		{"version after path", []string{path, "--version"}, "mork "},
 	}
 
 	for _, tt := range tests {
@@ -493,10 +532,11 @@ func TestRunHelpAndVersionWithoutTerminal(t *testing.T) {
 			t.Parallel()
 
 			env := newTestEnv(false, false)
+			env.setXDG(xdg)
 			env.deps.Getwd = func() (string, error) { return "", errors.New("no working dir") }
 
-			if code := cli.Run([]string{tt.arg}, env.deps); code != 0 {
-				t.Fatalf("Run(%q) = %d, want 0; stderr=%q", tt.arg, code, env.stderr.String())
+			if code := cli.Run(tt.args, env.deps); code != 0 {
+				t.Fatalf("Run(%q) = %d, want 0; stderr=%q", tt.args, code, env.stderr.String())
 			}
 			if env.captured.called {
 				t.Errorf("RunSession called, want not called")
@@ -507,11 +547,6 @@ func TestRunHelpAndVersionWithoutTerminal(t *testing.T) {
 			out := env.stdout.buf.String()
 			if !strings.HasPrefix(out, tt.prefix) {
 				t.Errorf("stdout = %q, want prefix %q", out, tt.prefix)
-			}
-			for _, want := range tt.contains {
-				if !strings.Contains(out, want) {
-					t.Errorf("stdout = %q, want containing %q", out, want)
-				}
 			}
 		})
 	}
@@ -607,7 +642,7 @@ func TestRunExplicitPathTakesPrecedenceOverPipedStdin(t *testing.T) {
 	stdin := &fakeStream{fd: stdinFd}
 	stdin.buf.WriteString("# Ignored Pipe\n")
 	env := newPipedTestEnv(stdin, nil)
-	env.assertSucceeds(t, []string{path})
+	env.assertSucceeds(t, []string{path, "--width", "80"})
 	lines := strings.Join(env.captured.session.VisibleLines(), "\n")
 	if !strings.Contains(lines, "Explicit File") {
 		t.Errorf("VisibleLines = %q, want Explicit File", lines)
@@ -1002,51 +1037,106 @@ func TestRunMissingConfigCreatesNothing(t *testing.T) {
 	}
 }
 
-func TestRunCLIOverridesSingleSavedPreference(t *testing.T) {
+func TestRunFlagOrder(t *testing.T) {
+	t.Parallel()
+
+	path := writeDoc(t, "README.md", "Guide\n")
+	dir := filepath.Dir(path)
+	xdg := t.TempDir()
+	writeConfig(t, xdg, "theme = 'dark'\nmax_width = 60\n")
+
+	for _, tt := range []struct {
+		name string
+		args []string
+	}{
+		{"before file", []string{"--theme", "light", "--width", "80", "--images", "never", "--no-hot-reload", path}},
+		{"after file", []string{path, "--theme=light", "--width=80", "--images=never", "--no-hot-reload"}},
+		{"around directory", []string{"--theme", "light", "--images=never", dir, "--width", "80", "--no-hot-reload"}},
+		{"last wins", []string{"--theme=dark", "--width=40", "--images=auto", path, "-theme", "light", "-width=80", "-images", "never", "-no-hot-reload"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			env := newTestEnv(true, true)
+			env.setXDG(xdg)
+			env.assertSucceeds(t, tt.args)
+			s := env.captured.session
+			if got := s.FilePath(); got != path {
+				t.Errorf("FilePath() = %q, want %q", got, path)
+			}
+			if got := s.ImageMode(); got != config.ImageModeNever {
+				t.Errorf("ImageMode() = %v, want never", got)
+			}
+			if len(env.captured.opts) != 0 {
+				t.Error("expected hot reload to be disabled")
+			}
+			s.Resize(120, 5)
+			line := s.VisibleLines()[0]
+			if !strings.Contains(line, "48;2;250;250;248") {
+				t.Errorf("first line = %q, want light background", line)
+			}
+			if !strings.HasPrefix(sanitize.Text(line), strings.Repeat(" ", 20)+"Guide") {
+				t.Errorf("first line = %q, want Guide with a 20-column margin", line)
+			}
+		})
+	}
+}
+
+func TestRunWidthPrecedence(t *testing.T) {
 	t.Parallel()
 
 	xdg := t.TempDir()
 	writeConfig(t, xdg, "theme = \"dark\"\nmax_width = 60\n")
-	path := writeDoc(t, "doc.md", strings.Repeat("a", 120)+"\n")
-	env := newTestEnv(true, true)
-	env.setXDG(xdg)
+	path := writeDoc(t, "doc.md", "Guide\n")
+	for _, tt := range []struct {
+		name   string
+		args   []string
+		margin int
+	}{
+		{"saved width", []string{"--theme", "light", path}, 30},
+		{"explicit default", []string{"--theme", "light", path, "--width=100"}, 10},
+		{"full width", []string{"--theme", "light", path, "--width", "0"}, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-	env.assertSucceeds(t, []string{"--theme", "light", path})
+			env := newTestEnv(true, true)
+			env.setXDG(xdg)
+			env.assertSucceeds(t, tt.args)
 
-	env.captured.session.Resize(100, 10)
-	lines := env.captured.session.VisibleLines()
-	joined := strings.Join(lines, "\n")
-	if !strings.Contains(joined, "48;2;250;250;248") {
-		t.Errorf("VisibleLines() = %q, want light bg from --theme override", joined)
-	}
-	stripped := sanitize.Text(joined)
-	if !strings.HasPrefix(stripped, strings.Repeat(" ", 20)) {
-		t.Errorf("stripped VisibleLines() = %q, want 20-space margin from saved max_width=60", stripped)
-	}
-	if strings.HasPrefix(stripped, strings.Repeat(" ", 30)) {
-		t.Errorf("stripped VisibleLines() = %q, should not use margin 30", stripped)
+			env.captured.session.Resize(120, 5)
+			line := sanitize.Text(env.captured.session.VisibleLines()[0])
+			if !strings.HasPrefix(line, strings.Repeat(" ", tt.margin)+"Guide") {
+				t.Errorf("first line = %q, want Guide with a %d-column margin", line, tt.margin)
+			}
+		})
 	}
 }
 
 func TestRunInvalidCLIValues(t *testing.T) {
 	t.Parallel()
 
-	tests := []struct {
+	path := writeDoc(t, "doc.md", "# Hi\n")
+	for _, tt := range []struct {
 		name string
-		args func(path string) []string
+		args []string
 	}{
-		{name: "invalid theme", args: func(path string) []string { return []string{"--theme", "bad", path} }},
-		{name: "invalid images", args: func(path string) []string { return []string{"--images", "kitty", path} }},
-		{name: "negative width equals form", args: func(path string) []string { return []string{"--width=-1", path} }},
-		{name: "negative width space form", args: func(path string) []string { return []string{"--width", "-1", path} }},
-	}
-	for _, tt := range tests {
+		{"invalid theme", []string{"--theme", "bad", path}},
+		{"invalid images", []string{"--images", "kitty", path}},
+		{"negative width equals form", []string{"--width=-1", path}},
+		{"negative width space form", []string{"--width", "-1", path}},
+		{"unknown after path", []string{path, "--unknown"}},
+		{"missing value", []string{path, "--theme"}},
+		{"invalid value", []string{path, "--images=bad"}},
+		{"negative after path", []string{path, "--width", "-1"}},
+		{"negative equals after path", []string{path, "--width=-1"}},
+		{"extra path", []string{path, "--width=80", path}},
+	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			path := writeDoc(t, "doc.md", "# Hi\n")
 			env := newTestEnv(true, true)
-			env.assertFails(t, tt.args(path))
+			env.assertFails(t, tt.args)
 		})
 	}
 }
@@ -1063,7 +1153,10 @@ func TestRunHelpWorksWithBrokenConfig(t *testing.T) {
 		t.Fatalf("Run(--help) = %d, want 0; stderr=%q", code, env.stderr.String())
 	}
 	out := env.stdout.buf.String()
-	for _, want := range []string{"--theme", "--no-hot-reload", "--images", "--width"} {
+	for _, want := range []string{
+		"-h, --help", "--version", "--theme", "--no-hot-reload", "--images", "--width",
+		"Examples:", "mork --theme dark guide.md --width=80", "mork -- -draft.md",
+	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("help stdout = %q, want containing %q", out, want)
 		}
