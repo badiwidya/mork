@@ -151,8 +151,7 @@ func (s *htmlState) applyStartTag(
 		return tag, inlineSpan{hardBreak: true}, true
 	case tag == atom.Img:
 		cleanAlt := strings.Join(strings.Fields(sanitize.Text(alt)), " ")
-		span := makeImageSpan(strings.TrimSpace(src), cleanAlt, s.activeStyle(baseStyle), s.activeDest(baseDest))
-		span.imageSrc = src
+		span := makeImageSpan(src, cleanAlt, s.activeStyle(baseStyle), s.activeDest(baseDest))
 		return tag, s.markImageContext(span), true
 	case tt == html.StartTagToken:
 		s.push(tag, href)

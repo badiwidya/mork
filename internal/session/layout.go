@@ -39,6 +39,7 @@ type laidLine struct {
 type laidImage struct {
 	placement InlineImage
 	dest      string
+	cell      image.Point
 }
 
 type layout struct {
@@ -158,9 +159,10 @@ func buildLayout(doc document, width, maxWidth int, theme config.Theme, cell ima
 			placed = &laidImage{
 				placement: InlineImage{Image: decoded.img, Key: decoded.key, X: leftMargin, Y: start},
 				dest:      decoded.dest,
+				cell:      cell,
 			}
 		}
-		lines := layoutBlock(b, contentWidth, pal, si, placed, cell)
+		lines := layoutBlock(b, contentWidth, pal, si, placed)
 		if placed != nil {
 			lay.images = append(lay.images, placed.placement)
 		}
@@ -192,7 +194,7 @@ func renderLayoutLine(line laidLine, pal palette, margin string, width int) stri
 	return pal.padSurfaceLine(margin+line.text, len(margin)+line.visualWidth, width)
 }
 
-func layoutBlock(b block, width int, pal palette, si *searchIndex, img *laidImage, cell image.Point) []laidLine {
+func layoutBlock(b block, width int, pal palette, si *searchIndex, img *laidImage) []laidLine {
 	quotePfx, barWidth := layoutQuoteBars(b.quoteBars, (width-1)/2, pal)
 	afterQuote := width - barWidth
 
@@ -214,11 +216,11 @@ func layoutBlock(b block, width int, pal palette, si *searchIndex, img *laidImag
 		if img != nil {
 			img.placement.Y += len(lines)
 		}
-		return append(lines, layoutBlock(b, width, pal, si, img, cell)...)
+		return append(lines, layoutBlock(b, width, pal, si, img)...)
 	}
 
 	if img != nil {
-		rows := layoutImageRows(img, availWidth, totalPrefixW, cell)
+		rows := layoutImageRows(img, availWidth, totalPrefixW)
 		return prefixLaidLines(firstPrefix, contPrefix, totalPrefixW, rows)
 	}
 
@@ -259,9 +261,9 @@ func layoutBlock(b block, width int, pal palette, si *searchIndex, img *laidImag
 	}
 }
 
-func layoutImageRows(img *laidImage, width, prefixWidth int, cell image.Point) []laidLine {
+func layoutImageRows(img *laidImage, width, prefixWidth int) []laidLine {
 	box := &img.placement
-	box.Width, box.Height = imageBoxCells(box.Image.Bounds(), width, cell)
+	box.Width, box.Height = imageBoxCells(box.Image.Bounds(), width, img.cell)
 	box.X += prefixWidth
 	rows := make([]laidLine, box.Height)
 	for i := range rows {

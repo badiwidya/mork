@@ -1,7 +1,6 @@
 package session
 
 import (
-	"image"
 	"slices"
 	"sort"
 	"strings"
@@ -230,7 +229,7 @@ func (l *layout) highlightCodeBlock(b block, span pendingCodeBlock) {
 	margin := strings.Repeat(" ", leftMargin)
 	rows := l.lines[span.start:span.end]
 	var scratch searchIndex
-	for i, line := range layoutBlock(b, contentWidth, pal, &scratch, nil, image.Point{}) {
+	for i, line := range layoutBlock(b, contentWidth, pal, &scratch, nil) {
 		if line.text != "" {
 			rows[i] = renderLayoutLine(line, pal, margin, l.width)
 		}

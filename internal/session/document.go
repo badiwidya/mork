@@ -553,7 +553,7 @@ func (e *inlineExtractor) appendImage(n *ast.Image, st inlineStyle, outerDest st
 }
 
 func makeImageSpan(imgSrc, alt string, st inlineStyle, outerDest string) inlineSpan {
-	cleanSrc := sanitize.Diagnostic(imgSrc)
+	cleanSrc := sanitize.Diagnostic(strings.TrimSpace(imgSrc))
 	label := imagePlaceholderLabel(alt, cleanSrc)
 	clickDest := cleanSrc
 	if outerDest != "" {
