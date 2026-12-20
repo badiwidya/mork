@@ -54,6 +54,18 @@ func TestSessionLineScrollJK(t *testing.T) {
 	navWantVisible(t, s, navDisplayedLines(8)[1:6])
 }
 
+func TestWheelAtLimitPreservesReadingPositionAcrossResize(t *testing.T) {
+	t.Parallel()
+
+	s := session.New([]byte("aaa bbb ccc ddd eee fff ggg hhh"), 4, 4)
+	s.HandleWheel(0, 0, 1)
+	wantTopContains(t, s, "ddd")
+	s.Resize(40, 4)
+	s.HandleWheel(0, 0, 1)
+	s.Resize(4, 4)
+	wantTopContains(t, s, "ddd")
+}
+
 func TestSessionHalfPageCtrlDU(t *testing.T) {
 	t.Parallel()
 

@@ -162,6 +162,10 @@ func (s *Session) HandleWheel(x, y, direction int) {
 			return
 		}
 	}
+	// A blocked wheel step must not clear the anchor saved before reflow.
+	if (delta < 0 && s.offset == 0) || (delta > 0 && s.offset == s.maxOffset()) {
+		return
+	}
 	s.scrollBy(delta)
 }
 
