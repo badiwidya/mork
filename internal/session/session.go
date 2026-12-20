@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/badiwidya/mork/internal/config"
 	"github.com/badiwidya/mork/internal/sanitize"
@@ -467,7 +466,7 @@ func (s *Session) StatusLine() string {
 	}
 	right := s.progressText()
 	if !s.helpOpen && s.pendingKey == "" {
-		if count := s.search.countText(); count != "" {
+		if count := s.search.countText(); count != "" && cellWidth(count)+1+cellWidth(right) <= s.width {
 			right = count + " " + right
 		}
 	}
@@ -509,30 +508,18 @@ func (s *Session) progressText() string {
 }
 
 func formatStatusLine(width int, left, right string) string {
-	if width <= 0 {
-		return ""
+	rightWidth := cellWidth(right)
+	if width <= rightWidth {
+		return truncateRunes(right, width)
 	}
-	if width < 4 {
-		text := right
-		if text == "" {
-			text = left
-		}
-		clipped := truncateRunes(text, width)
-		return clipped + strings.Repeat(" ", width-utf8.RuneCountInString(clipped))
+	if width == rightWidth+1 {
+		return " " + right
 	}
 
-	inner := width - 2
-	rightLen := utf8.RuneCountInString(right)
-	if rightLen >= inner {
-		return " " + truncateRunes(right, inner) + " "
-	}
-	maxLeft := inner - rightLen - 1
-	if left == "" || maxLeft <= 0 {
-		return " " + strings.Repeat(" ", inner-rightLen) + right + " "
-	}
-	truncLeft := truncateRunes(left, maxLeft)
-	gap := inner - utf8.RuneCountInString(truncLeft) - rightLen
-	return " " + truncLeft + strings.Repeat(" ", gap) + right + " "
+	available := width - rightWidth - 2
+	left = truncateCells(left, available-1)
+	gap := available - cellWidth(left)
+	return " " + left + strings.Repeat(" ", gap) + right + " "
 }
 
 func truncateRunes(s string, maxRunes int) string {

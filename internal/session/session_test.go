@@ -7,7 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"unicode/utf8"
+
+	"github.com/rivo/uniseg"
 
 	"github.com/badiwidya/mork/internal/session"
 )
@@ -247,8 +248,8 @@ func wantTopContains(t *testing.T, s *session.Session, token string) {
 func wantStatusWidth(t *testing.T, s *session.Session, width int, contains ...string) string {
 	t.Helper()
 	status := s.StatusLine()
-	if got := utf8.RuneCountInString(status); got != width {
-		t.Errorf("StatusLine() rune width = %d, want %d: %q", got, width, status)
+	if got := uniseg.StringWidth(status); got != width {
+		t.Errorf("StatusLine() cell width = %d, want %d: %q", got, width, status)
 	}
 	if strings.ContainsAny(status, "\n\x1b") {
 		t.Errorf("StatusLine() = %q, want no newline or escape", status)

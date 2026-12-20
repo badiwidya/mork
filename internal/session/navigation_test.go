@@ -1,6 +1,7 @@
 package session_test
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -214,6 +215,56 @@ func TestSessionStatusLineContentAndProgress(t *testing.T) {
 	small := session.New(navDocContent(2), 40, 6)
 	small.SetDocumentName("README.md")
 	wantStatusWidth(t, small, 40, "README.md", "All")
+}
+
+func TestSessionStatusLineWideNameAndProgress(t *testing.T) {
+	t.Parallel()
+
+	s := session.New(navDocContent(11), 20, 6)
+	s.SetDocumentName("日本語.md")
+	wantStatusWidth(t, s, 20, " 日本語.md      Top ")
+	pressKeys(t, s, "f")
+	wantStatusWidth(t, s, 20, " 日本語.md      31% ")
+	pressKeys(t, s, "G")
+	wantStatusWidth(t, s, 20, " 日本語.md      Bot ")
+
+	s.Resize(10, 24)
+	wantStatusWidth(t, s, 10, " 日…  All ")
+	s.Resize(20, 24)
+	wantStatusWidth(t, s, 20, " 日本語.md      All ")
+}
+
+func TestSessionStatusLineSearchResizesAtGraphemeBoundaries(t *testing.T) {
+	t.Parallel()
+
+	const query = "e\u0301👩‍💻abc"
+	s := session.New([]byte(query), 15, 10)
+	typeSearch(t, s, query)
+	wantStatusWidth(t, s, 15, " /e\u0301👩‍💻… 1/1 All ")
+
+	s.Resize(14, 10)
+	wantStatusWidth(t, s, 14, " /e\u0301…  1/1 All ")
+	s.Resize(7, 10)
+	wantStatusWidth(t, s, 7, "1/1 All")
+	s.Resize(4, 10)
+	wantStatusWidth(t, s, 4, "All")
+	s.Resize(1, 10)
+	wantStatusWidth(t, s, 1)
+	s.Resize(20, 10)
+	wantStatusWidth(t, s, 20, "/"+query, "1/1 All")
+}
+
+func TestSessionStatusLineUnicodeDiagnostics(t *testing.T) {
+	t.Parallel()
+
+	s := session.New([]byte("[open](https://example.com)"), 24, 5)
+	err := errors.New("\x1b[31m日本語\x1b[0m\nmissing")
+	s.SetExternalOpener(func(string) error { return err })
+	s.HandleClick(0, 0)
+	wantStatusWidth(t, s, 24, "日本語 missing", "All")
+
+	s.ReloadFailed(err)
+	wantStatusWidth(t, s, 24, " reload failed: 日… All ")
 }
 
 func TestSessionStatusLineNarrowAndSanitized(t *testing.T) {
