@@ -185,6 +185,22 @@ func TestRunExitsImmediatelyOnQ(t *testing.T) {
 	}
 }
 
+func TestRunMouseWheelFollowsPointer(t *testing.T) {
+	t.Parallel()
+
+	s := session.New(docContent(40), 80, 10)
+	// Open the empty outline, wheel down over it and then over the preview.
+	input := strings.NewReader("t\x1b[<65;2;2M\x1b[<65;40;2Mqq")
+	var out bytes.Buffer
+	p := tea.NewProgram(tui.NewModel(s), tea.WithInput(input), tea.WithOutput(&out), tea.WithWindowSize(80, 10))
+	if _, err := p.Run(); err != nil {
+		t.Fatal(err)
+	}
+	if lines := s.VisibleLines(); len(lines) < 2 || lines[0] != "" || lines[1] != "Line 03" {
+		t.Fatalf("after terminal wheel events = %q, want preview scrolled once", lines)
+	}
+}
+
 func imageFixtureDir(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -241,14 +257,16 @@ func TestModelSixelIgnoresStaleRedraw(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := scrollingImageModel(t, tea.ImageProtocolSixel)
 		m, first := updateModel(t, m, keyMsg('j'))
-		m, second := updateModel(t, m, keyMsg('j'))
+		m, second := updateModel(t, m, tea.MouseWheelMsg{Button: tea.MouseWheelDown})
 		if first == nil || second == nil {
 			t.Fatal("each scroll should schedule a redraw")
 		}
 		m = updateNoCmd(t, m, first())
 		wantImageClip(t, m, image.Rectangle{})
 		m = updateNoCmd(t, m, second())
-		wantImageClip(t, m, image.Rect(0, 0, 40, 9))
+		if img := wantImageClip(t, m, image.Rect(0, 0, 40, 9)); img.Y != -4 {
+			t.Errorf("image Y after key and wheel scroll = %d, want -4", img.Y)
+		}
 	})
 }
 

@@ -202,18 +202,20 @@ func TestImageRemotePlaceholderAndClick(t *testing.T) {
 
 	dir := t.TempDir()
 	recorder := &openerRecorder{}
-	content := "![Logo](https://example.com/logo.png?x=1)\n\n![](http://example.com/a.jpg)\n"
+	content := "Intro\n\nText\n\n![Logo](https://example.com/logo.png?x=1)\n\n![](http://example.com/a.jpg)\n\nEnd\n"
 	s := newLinkedSession(dir, "README.md", content, 80)
 	s.SetExternalOpener(recorder.open)
 
+	s.HandleWheel(0, 4, 1)
+	s.Resize(60, 6)
 	imageWantTextContains(t, s, "[image: Logo]")
 	imageWantTextContains(t, s, "[image: a.jpg]")
 	wantOpenerCalls(t, recorder, nil)
 
-	s.HandleClick(0, 0)
+	s.HandleClick(0, 1)
 	wantOpenerCalls(t, recorder, []string{"https://example.com/logo.png?x=1"})
 
-	s.HandleClick(0, 2)
+	s.HandleClick(0, 3)
 	wantOpenerCalls(t, recorder, []string{
 		"https://example.com/logo.png?x=1",
 		"http://example.com/a.jpg",
@@ -542,7 +544,7 @@ func TestInlineImageClickPreservesVisit(t *testing.T) {
 	s.HandleClick(0, 0)
 	s.SetMaxWidth(40)
 	s.Resize(80, 5)
-	pressKeys(t, s, "j", "j", "j")
+	s.HandleWheel(24, 2, 1)
 	img := onlyVisibleImage(t, s)
 	if img.Y != -1 || img.X != 24 {
 		t.Fatalf("image position = (%d,%d), want (24,-1) with prefix, margin and scroll", img.X, img.Y)

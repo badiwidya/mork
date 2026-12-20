@@ -142,11 +142,31 @@ func (s *Session) SetExternalOpener(fn func(target string) error) {
 	s.openExternal = fn
 }
 
-func (s *Session) HandleClick(x, y int) {
-	if s.helpOpen {
+func (s *Session) inReadingArea(x, y int) bool {
+	return !s.helpOpen && x >= 0 && x < s.width && y >= 0 && y < s.ViewportHeight()
+}
+
+func (s *Session) HandleWheel(x, y, direction int) {
+	if !s.inReadingArea(x, y) || s.search.editing() {
 		return
 	}
-	if x < 0 || x >= s.width || y < 0 || y >= s.ViewportHeight() {
+	const wheelStep = 3
+	delta := direction * wheelStep
+	if s.tocOpen {
+		panelW, sepW, _ := tocLayoutWidths(s.width)
+		if x < panelW {
+			s.scrollTOCBy(delta)
+			return
+		}
+		if x < panelW+sepW {
+			return
+		}
+	}
+	s.scrollBy(delta)
+}
+
+func (s *Session) HandleClick(x, y int) {
+	if !s.inReadingArea(x, y) {
 		return
 	}
 	if s.tocOpen {

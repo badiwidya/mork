@@ -253,6 +253,13 @@ func (s *Session) tocListRows() int {
 	return vh - tocHeaderRows(vh)
 }
 
+func (s *Session) scrollTOCBy(delta int) {
+	rows := s.tocListRows()
+	last := max(0, len(tocEntries(s.doc))-rows)
+	s.tocScroll = min(max(0, s.tocScroll+delta), last)
+	s.tocCursor = min(max(s.tocCursor, s.tocScroll), s.tocScroll+rows-1)
+}
+
 func (s *Session) moveTOCCursor(delta int) {
 	s.setTOCCursor(s.tocCursor+delta, len(tocEntries(s.doc)))
 }

@@ -696,6 +696,25 @@ func TestSearchUnicodeWideAndCombiningHighlight(t *testing.T) {
 	}
 }
 
+func TestWheelIgnoresHelpAndSearchEntryButPreservesConfirmedHighlights(t *testing.T) {
+	t.Parallel()
+
+	s := session.New(navDocContent(10), 40, 6)
+	typeSearch(t, s, "Line")
+	before := s.VisibleLines()
+	s.HandleWheel(0, 0, 1)
+	wantUnchanged(t, s, before)
+	pressKeys(t, s, "enter", "?")
+	s.HandleWheel(0, 0, 1)
+	pressKeys(t, s, "esc")
+	wantUnchanged(t, s, before)
+	s.HandleWheel(0, 0, 1)
+	wantStatusContains(t, s, "/Line", "1/10")
+	if got := s.VisibleLines()[1]; got != before[4] || !strings.Contains(got, "\x1b[") {
+		t.Errorf("after wheel = %q, want highlighted Line 03", got)
+	}
+}
+
 func TestSearchThemesReloadTOCAndHelp(t *testing.T) {
 	t.Parallel()
 

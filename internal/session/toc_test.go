@@ -398,3 +398,60 @@ func TestTOCDismissClosesPanelWithoutQuitOrVisit(t *testing.T) {
 		})
 	}
 }
+
+func TestWheelScrollsOnlyTheAreaUnderThePointer(t *testing.T) {
+	t.Parallel()
+
+	s := session.New([]byte("# One\n\n# Two\n\n# Three\n\n# Four\n\n# Five\n\n# Six\n\n# Seven\n\n# Eight"), 80, 6)
+	pressKeys(t, s, "t")
+	before := s.VisibleLines()
+	divider := tocDividerColumn(before[0])
+	s.HandleWheel(divider, 1, 1)
+	s.HandleWheel(divider+1, s.ViewportHeight(), 1)
+	s.HandleWheel(0, s.ViewportHeight(), 1)
+	wantUnchanged(t, s, before)
+
+	s.HandleWheel(divider-1, 1, 1)
+	if row, _ := tocLabelPosition(t, s, "Four"); row != 1 {
+		t.Fatalf("Four at row %d, want first entry", row)
+	}
+	s.HandleWheel(0, 1, 1)
+	if row, _ := tocLabelPosition(t, s, "Five"); row != 1 {
+		t.Fatalf("Five at row %d, want first entry on last page", row)
+	}
+	last := s.VisibleLines()
+	s.HandleWheel(0, 1, 1)
+	wantUnchanged(t, s, last)
+	for i, line := range last {
+		if tocRightCell(line) != tocRightCell(before[i]) {
+			t.Fatalf("panel scroll changed preview row %d: %q", i, line)
+		}
+	}
+
+	s.HandleWheel(divider+1, 1, 1)
+	after := s.VisibleLines()
+	if got, want := tocRightCell(after[0]), tocRightCell(before[3]); got != want {
+		t.Fatalf("top of preview = %q, want %q", got, want)
+	}
+	for i, line := range after {
+		got, _ := tocLeftCell(line)
+		if want, _ := tocLeftCell(last[i]); got != want {
+			t.Fatalf("preview scroll changed panel row %d: %q", i, line)
+		}
+	}
+
+	s.Resize(60, 6)
+	s.HandleWheel(0, 1, -1)
+	row, col := tocLabelPosition(t, s, "Three")
+	if row != 2 {
+		t.Fatalf("Three at row %d, want second entry", row)
+	}
+	s.HandleClick(col, row)
+	if got := tocRightCell(topLine(t, s)); !strings.Contains(got, "Three") {
+		t.Fatalf("after click top of preview = %q, want Three", got)
+	}
+	pressKeys(t, s, "j", "enter")
+	if got := tocRightCell(topLine(t, s)); !strings.Contains(got, "Four") {
+		t.Fatalf("after j and Enter top of preview = %q, want Four", got)
+	}
+}

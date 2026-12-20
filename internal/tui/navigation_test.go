@@ -206,3 +206,28 @@ func TestModelHelpDismissVsQuit(t *testing.T) {
 		wantQuitCmd(t, cmd)
 	})
 }
+
+func TestModelMouseWheelScrollsThreeDisplayedLines(t *testing.T) {
+	t.Parallel()
+
+	m := tui.NewModel(session.New(docContent(5), 40, 6))
+	for _, step := range []struct {
+		button tea.MouseButton
+		offset int
+	}{
+		{tea.MouseWheelDown, 3},
+		{tea.MouseWheelRight, 3},
+		{tea.MouseWheelDown, 4},
+		{tea.MouseWheelDown, 4},
+		{tea.MouseWheelUp, 1},
+		{tea.MouseWheelUp, 0},
+		{tea.MouseWheelUp, 0},
+	} {
+		m = updateNoCmd(t, m, tea.MouseWheelMsg{Button: step.button, X: 1, Y: 2})
+		got := viewLines(t, m, 6)[:5]
+		want := displayedLines(5)[step.offset : step.offset+5]
+		if !slices.Equal(got, want) {
+			t.Fatalf("after %v viewport = %q, want %q", step.button, got, want)
+		}
+	}
+}

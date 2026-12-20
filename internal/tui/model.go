@@ -166,6 +166,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		watchCmd := m.syncWatcher()
 		m, settleCmd := m.deferSixelIfMoved(before)
 		return m, tea.Batch(watchCmd, settleCmd)
+	case tea.MouseWheelMsg:
+		before := m.sixelVisibleImages()
+		switch msg.Button {
+		case tea.MouseWheelUp:
+			m.session.HandleWheel(msg.X, msg.Y, -1)
+		case tea.MouseWheelDown:
+			m.session.HandleWheel(msg.X, msg.Y, 1)
+		default:
+			return m, nil
+		}
+		return m.deferSixelIfMoved(before)
 	case tea.MouseClickMsg:
 		if msg.Button != tea.MouseLeft {
 			return m, nil

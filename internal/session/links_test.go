@@ -705,3 +705,30 @@ func TestExternalShellMetacharactersAndControlsSafe(t *testing.T) {
 		t.Errorf("StatusLine() = %q, want no escape, CR, or newline", status)
 	}
 }
+
+func TestWheelAndResizePreserveWrappedLinkTargetsAndHistory(t *testing.T) {
+	t.Parallel()
+
+	doc := "[start](#target)\n\nMiddle\n\n日本語 é [alpha beta](#target).\n\nMore\n\n# Target\n\n" + strings.Repeat("tail\n\n", 8)
+	s := session.New([]byte(doc), 40, 6)
+	s.HandleWheel(0, 0, 1)
+	pressKeys(t, s, "j")
+	s.Resize(14, 6)
+	wantPlainTopContains(t, s, "alpha")
+	before := s.VisibleLines()
+	if got := stripANSI(before[1]); got != "beta." {
+		t.Fatalf("second row = %q, want beta followed by punctuation", got)
+	}
+	s.HandleClick(4, 1)
+	wantUnchanged(t, s, before)
+	s.HandleClick(0, 1)
+	wantPlainTopContains(t, s, "Target")
+	s.HandleWheel(0, 0, 1)
+	after := s.VisibleLines()
+	pressKeys(t, s, "h")
+	wantUnchanged(t, s, before)
+	pressKeys(t, s, "h")
+	wantUnchanged(t, s, before)
+	pressKeys(t, s, "l")
+	wantUnchanged(t, s, after)
+}

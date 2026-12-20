@@ -17,6 +17,7 @@ var helpEntries = []string{
 	"  ?                     Open this help",
 	"  q / Esc               Close help or contents (q quits while reading)",
 	"  /, n / N              Search text, next / previous match",
+	"  Mouse wheel           Scroll 3 rows under the pointer",
 }
 
 func helpLines(width, height int, pal palette) []string {
