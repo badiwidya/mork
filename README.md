@@ -15,13 +15,13 @@ install -Dm755 mork "$HOME/.local/bin/mork"
 **With Go**, install the latest release and add your Go binary directory (usually `~/go/bin`) to your `PATH`.
 
 ```sh
-go install github.com/badiwidya/mork/cmd/mork@latest
+CGO_ENABLE=0 go install github.com/badiwidya/mork/cmd/mork@latest
 ```
 
 **From source**, run these commands at the repository root.
 
 ```sh
-go build -o bin/mork ./cmd/mork
+CGO_ENABLE=0 go build -o bin/mork ./cmd/mork
 ./bin/mork
 ```
 
