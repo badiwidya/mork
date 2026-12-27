@@ -50,6 +50,7 @@ type palette struct {
 	headingParams     [6][]string
 	statusOpen        string
 	tocCursorOpen     string
+	focusOpen         string
 	searchMatchOpen   string
 	searchActiveOpen  string
 }
@@ -93,6 +94,7 @@ func paletteForTheme(t config.Theme) palette {
 			},
 			statusOpen:       lightHighlightOpen,
 			tocCursorOpen:    lightHighlightOpen,
+			focusOpen:        "\x1b[1;38;2;250;250;248;48;2;9;105;218m",
 			searchMatchOpen:  "\x1b[48;2;158;219;250;38;2;36;41;47m",
 			searchActiveOpen: "\x1b[48;2;245;166;35;38;2;24;26;31;1m",
 		}
@@ -133,45 +135,51 @@ func paletteForTheme(t config.Theme) palette {
 			},
 			statusOpen:       darkHighlightOpen,
 			tocCursorOpen:    darkHighlightOpen,
+			focusOpen:        "\x1b[1;38;2;24;26;31;48;2;97;175;239m",
 			searchMatchOpen:  "\x1b[48;2;45;92;128;38;2;240;244;248m",
 			searchActiveOpen: "\x1b[48;2;229;192;123;38;2;24;26;31;1m",
 		}
 	default:
-		return palette{
-			quoteBarParam:   "2",
-			ruleParam:       "2",
-			listMarkerParam: "2",
-			taskUnchecked:   "2",
-			taskChecked:     "32",
-			codeParam:       "33",
-			linkParam:       "36",
-			footnoteParam:   "2",
-			alertParams: [alertCaution + 1]string{
-				alertNote:      "34",
-				alertTip:       "32",
-				alertImportant: "35",
-				alertWarning:   "33",
-				alertCaution:   "31",
-			},
-			codeKeywordParam:  "35",
-			codeStringParam:   "32",
-			codeCommentParam:  "2",
-			codeNumberParam:   "33",
-			codeFuncParam:     "34",
-			codeTypeParam:     "36",
-			codeOperatorParam: "36",
-			headingParams: [6][]string{
-				{"1", "4", "36"},
-				{"1", "34"},
-				{"1", "32"},
-				{"1", "33"},
-				{"1", "35"},
-				{"1", "2"},
-			},
-			tocCursorOpen:    "\x1b[1;36m",
-			searchMatchOpen:  "\x1b[1;4m",
-			searchActiveOpen: "\x1b[1;43;30m",
-		}
+		return terminalPalette()
+	}
+}
+
+func terminalPalette() palette {
+	return palette{
+		quoteBarParam:   "2",
+		ruleParam:       "2",
+		listMarkerParam: "2",
+		taskUnchecked:   "2",
+		taskChecked:     "32",
+		codeParam:       "33",
+		linkParam:       "36",
+		footnoteParam:   "2",
+		alertParams: [alertCaution + 1]string{
+			alertNote:      "34",
+			alertTip:       "32",
+			alertImportant: "35",
+			alertWarning:   "33",
+			alertCaution:   "31",
+		},
+		codeKeywordParam:  "35",
+		codeStringParam:   "32",
+		codeCommentParam:  "2",
+		codeNumberParam:   "33",
+		codeFuncParam:     "34",
+		codeTypeParam:     "36",
+		codeOperatorParam: "36",
+		headingParams: [6][]string{
+			{"1", "4", "36"},
+			{"1", "34"},
+			{"1", "32"},
+			{"1", "33"},
+			{"1", "35"},
+			{"1", "2"},
+		},
+		tocCursorOpen:    "\x1b[1;36m",
+		focusOpen:        "\x1b[1;30;46m",
+		searchMatchOpen:  "\x1b[1;4m",
+		searchActiveOpen: "\x1b[1;43;30m",
 	}
 }
 

@@ -39,10 +39,10 @@ type InlineImage struct {
 }
 
 type decodedImage struct {
-	img   image.Image
-	key   string
-	bytes int64
-	dest  string
+	img    image.Image
+	key    string
+	bytes  int64
+	target *linkTarget
 }
 
 func localImageRelPath(baseDir, src string) (string, bool) {
@@ -96,7 +96,7 @@ func loadEligibleInlineImage(baseDir string, span inlineSpan, budget int64) *dec
 		return nil
 	}
 	sum := sha256.Sum256(data)
-	return &decodedImage{img: img, key: rel + ":" + hex.EncodeToString(sum[:8]), bytes: size, dest: span.dest}
+	return &decodedImage{img: img, key: rel + ":" + hex.EncodeToString(sum[:8]), bytes: size, target: span.target}
 }
 
 func readImageFile(baseDir, rel string) []byte {
@@ -187,7 +187,7 @@ func (s *Session) SetTerminalImageSupport(supported bool, cellWidth, cellHeight 
 	s.rebuildLayout()
 	s.restoreOffset()
 	s.clampTOCState()
-	s.syncSearchAfterLayout()
+	s.syncAfterLayout()
 }
 
 func (s *Session) resolveImages() {

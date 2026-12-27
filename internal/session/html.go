@@ -13,10 +13,10 @@ import (
 )
 
 type htmlFrame struct {
-	tag   atom.Atom
-	style inlineStyle
-	dest  string
-	skip  bool
+	tag    atom.Atom
+	style  inlineStyle
+	target *linkTarget
+	skip   bool
 }
 
 type htmlState struct {
@@ -37,22 +37,22 @@ func (s *htmlState) activeStyle(base inlineStyle) inlineStyle {
 	for _, frame := range s.stack {
 		st |= frame.style
 	}
-	if s.activeDest("") != "" {
+	if s.activeTarget(nil) != nil {
 		st |= styleLink
 	}
 	return st
 }
 
-func (s *htmlState) activeDest(base string) string {
+func (s *htmlState) activeTarget(base *linkTarget) *linkTarget {
 	for _, frame := range slices.Backward(s.stack) {
-		if frame.dest != "" {
-			return frame.dest
+		if frame.target != nil {
+			return frame.target
 		}
 	}
 	return base
 }
 
-func (s *htmlState) push(tag atom.Atom, href string) {
+func (s *htmlState) push(tag atom.Atom, target *linkTarget) {
 	switch tag {
 	case atom.Table:
 		s.stack = append(s.stack, htmlFrame{tag: tag})
@@ -65,7 +65,7 @@ func (s *htmlState) push(tag atom.Atom, href string) {
 	case atom.Code:
 		s.stack = append(s.stack, htmlFrame{tag: tag, style: styleCode})
 	case atom.A:
-		s.stack = append(s.stack, htmlFrame{tag: tag, dest: sanitize.Diagnostic(strings.TrimSpace(href))})
+		s.stack = append(s.stack, htmlFrame{tag: tag, target: target})
 	default:
 	}
 }
@@ -85,24 +85,24 @@ func (s *htmlState) pop(tag atom.Atom) {
 	}
 }
 
-func readHTMLAttrs(z *html.Tokenizer) (href, src, alt string) {
+func readHTMLAttrs(z *html.Tokenizer) (target *linkTarget, src, alt string) {
 	for {
 		key, val, more := z.TagAttr()
 		switch string(key) {
 		case "href":
-			href = string(val)
+			target = newLinkTarget(strings.TrimSpace(string(val)))
 		case "src":
 			src = string(val)
 		case "alt":
 			alt = string(val)
 		}
 		if !more {
-			return href, src, alt
+			return target, src, alt
 		}
 	}
 }
 
-func (e *inlineExtractor) appendRawHTML(n *ast.RawHTML, st inlineStyle, dest string) {
+func (e *inlineExtractor) appendRawHTML(n *ast.RawHTML, st inlineStyle, target *linkTarget) {
 	if n.Segments == nil {
 		return
 	}
@@ -114,7 +114,7 @@ func (e *inlineExtractor) appendRawHTML(n *ast.RawHTML, st inlineStyle, dest str
 		}
 		switch tt {
 		case html.StartTagToken, html.SelfClosingTagToken:
-			if _, span, ok := e.html.applyStartTag(z, tt, st, dest); ok {
+			if _, span, ok := e.html.applyStartTag(z, tt, st, target); ok {
 				e.spans = append(e.spans, span)
 			}
 		case html.EndTagToken:
@@ -125,7 +125,7 @@ func (e *inlineExtractor) appendRawHTML(n *ast.RawHTML, st inlineStyle, dest str
 				continue
 			}
 			txt := sanitize.Text(string(z.Text()))
-			e.appendSpan(txt, e.html.activeStyle(st), e.html.activeDest(dest))
+			e.appendSpan(txt, e.html.activeStyle(st), e.html.activeTarget(target))
 		default:
 		}
 	}
@@ -135,26 +135,27 @@ func (s *htmlState) applyStartTag(
 	z *html.Tokenizer,
 	tt html.TokenType,
 	baseStyle inlineStyle,
-	baseDest string,
+	baseTarget *linkTarget,
 ) (tag atom.Atom, span inlineSpan, ok bool) {
 	name, hasAttr := z.TagName()
 	tag = atom.Lookup(name)
 	if s.skipping() {
 		return tag, inlineSpan{}, false
 	}
-	var href, src, alt string
+	var target *linkTarget
+	var src, alt string
 	if hasAttr {
-		href, src, alt = readHTMLAttrs(z)
+		target, src, alt = readHTMLAttrs(z)
 	}
 	switch {
 	case tag == atom.Br:
 		return tag, inlineSpan{hardBreak: true}, true
 	case tag == atom.Img:
 		cleanAlt := strings.Join(strings.Fields(sanitize.Text(alt)), " ")
-		span := makeImageSpan(src, cleanAlt, s.activeStyle(baseStyle), s.activeDest(baseDest))
+		span := makeImageSpan(src, cleanAlt, s.activeStyle(baseStyle), s.activeTarget(baseTarget))
 		return tag, s.markImageContext(span), true
 	case tt == html.StartTagToken:
-		s.push(tag, href)
+		s.push(tag, target)
 	}
 	return tag, inlineSpan{}, false
 }
@@ -218,7 +219,7 @@ func trimHTMLSpans(spans []inlineSpan) []inlineSpan {
 }
 
 func isWhitespaceSpan(span inlineSpan) bool {
-	return !span.hardBreak && span.dest == "" && span.imageSrc == "" &&
+	return !span.hardBreak && span.target == nil && span.imageSrc == "" &&
 		span.text != "" && strings.TrimSpace(span.text) == ""
 }
 
@@ -252,7 +253,7 @@ func (e *blockExtractor) extractHTMLBlock(n *ast.HTMLBlock) {
 		}
 		switch tt {
 		case html.StartTagToken, html.SelfClosingTagToken:
-			tag, span, ok := state.applyStartTag(z, tt, stylePlain, "")
+			tag, span, ok := state.applyStartTag(z, tt, stylePlain, nil)
 			if !state.skipping() && isHTMLBlockTag(tag) {
 				flush()
 			}
@@ -282,8 +283,8 @@ func appendHTMLBlockText(state *htmlState, raw string, spans []inlineSpan) []inl
 		return spans
 	}
 	return append(spans, inlineSpan{
-		text:  txt,
-		style: state.activeStyle(stylePlain),
-		dest:  state.activeDest(""),
+		text:   txt,
+		style:  state.activeStyle(stylePlain),
+		target: state.activeTarget(nil),
 	})
 }

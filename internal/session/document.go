@@ -32,9 +32,18 @@ const (
 	blockAlertHeader
 )
 
+// A target is shared by all spans of one source link, even across style changes.
+type linkTarget struct {
+	dest string
+}
+
+func newLinkTarget(dest string) *linkTarget {
+	return &linkTarget{dest: sanitize.Diagnostic(dest)}
+}
+
 type inlineSpan struct {
 	text         string
-	dest         string
+	target       *linkTarget
 	imageSrc     string // original source of an image placeholder
 	imageLinked  bool
 	imageInTable bool
@@ -420,7 +429,7 @@ func (e *blockExtractor) segmentLines(segs *text.Segments) []string {
 
 func extractInlines(parent ast.Node, src []byte) []inlineSpan {
 	extractor := &inlineExtractor{src: src}
-	extractor.appendInlines(parent, stylePlain, "")
+	extractor.appendInlines(parent, stylePlain, nil)
 	return extractor.spans
 }
 
@@ -430,75 +439,75 @@ type inlineExtractor struct {
 	html  htmlState
 }
 
-func (e *inlineExtractor) appendInlines(parent ast.Node, st inlineStyle, dest string) {
+func (e *inlineExtractor) appendInlines(parent ast.Node, st inlineStyle, target *linkTarget) {
 	for child := parent.FirstChild(); child != nil; child = child.NextSibling() {
-		e.appendInline(child, st, dest)
+		e.appendInline(child, st, target)
 	}
 }
 
-func (e *inlineExtractor) appendInline(child ast.Node, st inlineStyle, dest string) {
+func (e *inlineExtractor) appendInline(child ast.Node, st inlineStyle, target *linkTarget) {
 	if n, ok := child.(*ast.RawHTML); ok {
-		e.appendRawHTML(n, st, dest)
+		e.appendRawHTML(n, st, target)
 		return
 	}
 	if e.html.skipping() {
 		return
 	}
 	st = e.html.activeStyle(st)
-	dest = e.html.activeDest(dest)
+	target = e.html.activeTarget(target)
 	switch n := child.(type) {
 	case *ast.Text:
-		e.appendText(n, st, dest)
+		e.appendText(n, st, target)
 	case *ast.String:
-		e.appendString(n, st, dest)
+		e.appendString(n, st, target)
 	case *ast.Emphasis:
-		e.appendInlines(n, emphasisStyle(st, n.Level), dest)
+		e.appendInlines(n, emphasisStyle(st, n.Level), target)
 	case *extast.Strikethrough:
-		e.appendInlines(n, st|styleStrike, dest)
+		e.appendInlines(n, st|styleStrike, target)
 	case *ast.CodeSpan:
-		e.appendCodeSpan(n, st, dest)
+		e.appendCodeSpan(n, st, target)
 	case *ast.Link:
-		linkDest := sanitize.Diagnostic(string(n.Destination))
+		linkDest := newLinkTarget(string(n.Destination))
 		e.appendInlines(n, st|styleLink, linkDest)
 	case *ast.Image:
-		e.appendImage(n, st, dest)
+		e.appendImage(n, st, target)
 	case *ast.AutoLink:
 		e.appendAutoLink(n, st)
 	case *extast.FootnoteLink:
-		e.appendSpan(fmt.Sprintf("[%d]", n.Index), st|styleFootnote, dest)
+		e.appendSpan(fmt.Sprintf("[%d]", n.Index), st|styleFootnote, target)
 	case *extast.FootnoteBacklink:
 	case *extast.TaskCheckBox:
 		// Rendered once as part of the list item marker, not inline prose.
 	default:
-		e.appendInlines(child, st, dest)
+		e.appendInlines(child, st, target)
 	}
 }
 
-func (e *inlineExtractor) appendSpan(txt string, st inlineStyle, dest string) {
+func (e *inlineExtractor) appendSpan(txt string, st inlineStyle, target *linkTarget) {
 	if txt != "" {
-		e.spans = append(e.spans, inlineSpan{text: txt, style: st, dest: dest})
+		e.spans = append(e.spans, inlineSpan{text: txt, style: st, target: target})
 	}
 }
 
-func (e *inlineExtractor) appendText(n *ast.Text, st inlineStyle, dest string) {
-	e.appendSpan(decodeInlineBytes(n.Value(e.src), n.IsRaw()), st, dest)
+func (e *inlineExtractor) appendText(n *ast.Text, st inlineStyle, target *linkTarget) {
+	e.appendSpan(decodeInlineBytes(n.Value(e.src), n.IsRaw()), st, target)
 	if n.HardLineBreak() {
 		e.spans = append(e.spans, inlineSpan{hardBreak: true})
 	} else if n.SoftLineBreak() {
-		e.spans = append(e.spans, inlineSpan{text: " ", style: st, dest: dest})
+		e.spans = append(e.spans, inlineSpan{text: " ", style: st, target: target})
 	}
 }
 
-func (e *inlineExtractor) appendString(n *ast.String, st inlineStyle, dest string) {
+func (e *inlineExtractor) appendString(n *ast.String, st inlineStyle, target *linkTarget) {
 	value := decodeInlineBytes(n.Value, n.IsCode() || n.IsRaw())
 	if !n.IsRaw() || !strings.Contains(value, "\n") {
-		e.appendSpan(value, st, dest)
+		e.appendSpan(value, st, target)
 		return
 	}
 
 	for {
 		line, rest, more := strings.Cut(value, "\n")
-		e.appendSpan(line, st, dest)
+		e.appendSpan(line, st, target)
 		if !more {
 			return
 		}
@@ -507,9 +516,9 @@ func (e *inlineExtractor) appendString(n *ast.String, st inlineStyle, dest strin
 	}
 }
 
-func (e *inlineExtractor) appendCodeSpan(n *ast.CodeSpan, st inlineStyle, dest string) {
+func (e *inlineExtractor) appendCodeSpan(n *ast.CodeSpan, st inlineStyle, target *linkTarget) {
 	codeText := sanitize.Text(e.codeSpanText(n))
-	e.appendSpan(codeText, st|styleCode, dest)
+	e.appendSpan(codeText, st|styleCode, target)
 }
 
 func (e *inlineExtractor) codeSpanText(n *ast.CodeSpan) string {
@@ -542,33 +551,33 @@ func (e *inlineExtractor) appendAutoLink(n *ast.AutoLink, st inlineStyle) {
 	if label == "" {
 		return
 	}
-	linkDest := sanitize.Diagnostic(string(n.URL(e.src)))
-	e.spans = append(e.spans, inlineSpan{text: label, style: st | styleLink, dest: linkDest})
+	linkDest := newLinkTarget(string(n.URL(e.src)))
+	e.spans = append(e.spans, inlineSpan{text: label, style: st | styleLink, target: linkDest})
 }
 
-func (e *inlineExtractor) appendImage(n *ast.Image, st inlineStyle, outerDest string) {
+func (e *inlineExtractor) appendImage(n *ast.Image, st inlineStyle, outer *linkTarget) {
 	imgSrc := string(n.Destination)
-	span := makeImageSpan(imgSrc, e.imageAltText(n), st, outerDest)
+	span := makeImageSpan(imgSrc, e.imageAltText(n), st, outer)
 	e.spans = append(e.spans, e.html.markImageContext(span))
 }
 
-func makeImageSpan(imgSrc, alt string, st inlineStyle, outerDest string) inlineSpan {
+func makeImageSpan(imgSrc, alt string, st inlineStyle, outer *linkTarget) inlineSpan {
 	cleanSrc := sanitize.Diagnostic(strings.TrimSpace(imgSrc))
 	label := imagePlaceholderLabel(alt, cleanSrc)
-	clickDest := cleanSrc
-	if outerDest != "" {
-		clickDest = outerDest
+	clickDest := outer
+	if clickDest == nil && cleanSrc != "" {
+		clickDest = &linkTarget{dest: cleanSrc}
 	}
 	spanStyle := st
-	if clickDest != "" {
+	if clickDest != nil {
 		spanStyle |= styleLink
 	}
 	return inlineSpan{
 		text:        formatImagePlaceholder(label, false),
-		dest:        clickDest,
+		target:      clickDest,
 		imageSrc:    imgSrc,
 		imageLabel:  label,
-		imageLinked: outerDest != "" || st&styleLink != 0,
+		imageLinked: outer != nil || st&styleLink != 0,
 		style:       spanStyle,
 	}
 }

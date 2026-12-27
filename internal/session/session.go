@@ -49,6 +49,7 @@ type Session struct {
 	hasAnchor     bool
 	snapshot      bool
 	search        searchState
+	focus         *linkOccurrence
 	imageMode     config.ImageMode
 	imageCell     image.Point
 	inlineImages  map[int]*decodedImage
@@ -73,7 +74,7 @@ func (s *Session) SetTheme(theme config.Theme) {
 	}
 	s.theme = theme
 	s.rebuildLayout()
-	s.syncSearchAfterLayout()
+	s.syncAfterLayout()
 }
 
 func (s *Session) SetMaxWidth(maxWidth int) {
@@ -84,7 +85,7 @@ func (s *Session) SetMaxWidth(maxWidth int) {
 	s.maxWidth = max(0, maxWidth)
 	s.rebuildLayout()
 	s.restoreOffset()
-	s.syncSearchAfterLayout()
+	s.syncAfterLayout()
 }
 
 func (s *Session) EmptyRow() string {
@@ -104,7 +105,7 @@ func (s *Session) SetBaseDir(dir string) {
 	}
 	s.rebuildLayout()
 	s.clampOffset()
-	s.syncSearchAfterLayout()
+	s.syncAfterLayout()
 }
 
 func (s *Session) SetFilePath(path string) {
@@ -145,6 +146,7 @@ func (s *Session) HandleWheel(x, y, direction int) {
 	if !s.inReadingArea(x, y) || s.search.editing() {
 		return
 	}
+	s.clearFocus()
 	const wheelStep = 3
 	delta := direction * wheelStep
 	if s.tocOpen {
@@ -175,10 +177,15 @@ func (s *Session) HandleClick(x, y int) {
 			return
 		}
 	}
+	s.clearFocus()
 	dest, ok := s.layout.linkAt(s.offset+y, x)
 	if !ok {
 		return
 	}
+	s.activateLink(dest)
+}
+
+func (s *Session) activateLink(dest string) {
 	resolved, err := resolveLink(s.baseDir, dest)
 	if err != nil {
 		s.feedback = statusError(err.Error())
@@ -281,6 +288,11 @@ func (s *Session) rebuildLayout() {
 	}
 }
 
+func (s *Session) syncAfterLayout() {
+	s.syncFocusAfterLayout()
+	s.syncSearchAfterLayout()
+}
+
 func (s *Session) currentAnchor() (lineAnchor, bool) {
 	if s.hasAnchor {
 		return s.anchor, true
@@ -333,6 +345,7 @@ func (s *Session) restoreVisit(v visit, doc document) {
 }
 
 func (s *Session) restoreDocument(v visit, doc document) {
+	s.clearFocus()
 	s.doc = doc
 	s.reloadWarning = ""
 	s.resolveImages()
@@ -406,7 +419,7 @@ func (s *Session) Reload(content []byte) {
 	}
 	s.clampTOCState()
 	s.remapSearchStart(prev.doc)
-	s.syncSearchAfterLayout()
+	s.syncAfterLayout()
 }
 
 func (s *Session) ReloadFailed(err error) {
@@ -437,7 +450,7 @@ func (s *Session) Resize(width, height int) {
 	}
 	s.restoreOffset()
 	s.clampTOCState()
-	s.syncSearchAfterLayout()
+	s.syncAfterLayout()
 }
 
 func (s *Session) ViewportHeight() int {
@@ -459,6 +472,9 @@ func (s *Session) VisibleLines() []string {
 	if s.search.active() {
 		docLines = s.highlightVisibleLines(docLines, start)
 	}
+	if s.focus != nil {
+		docLines = s.highlightFocus(docLines, start)
+	}
 	if s.tocOpen {
 		panelW, _, vpW := tocLayoutWidths(s.width)
 		if panelW > 0 {
@@ -473,7 +489,7 @@ func (s *Session) VisibleLines() []string {
 			}.render(docLines)
 		}
 	}
-	if s.search.active() {
+	if s.search.active() || s.focus != nil {
 		return docLines
 	}
 	return slices.Clone(docLines)
@@ -559,6 +575,7 @@ func (s *Session) handleReadingKey(key string) bool {
 		}
 	}
 	if key == "g" || key == "]" || key == "[" {
+		s.clearFocus()
 		s.pendingKey = key
 		s.feedback = statusMessage{text: key}
 		return false
@@ -567,18 +584,33 @@ func (s *Session) handleReadingKey(key string) bool {
 	switch key {
 	case "q":
 		return true
+	case "enter":
+		if s.focus != nil {
+			s.activateLink(s.focus.target.dest)
+		}
+	case "tab":
+		s.stepLink(1)
+	case "shift+tab":
+		s.stepLink(-1)
 	case "?":
+		s.clearFocus()
 		s.openHelp()
 	case "t":
+		s.clearFocus()
 		s.toggleTOC(true)
 	case "/":
+		s.clearFocus()
 		s.startSearch()
 	case "n":
+		s.clearFocus()
 		s.stepSearch(1)
 	case "N":
+		s.clearFocus()
 		s.stepSearch(-1)
 	case "esc":
-		if s.search.confirmed() {
+		if s.focus != nil {
+			s.clearFocus()
+		} else if s.search.confirmed() {
 			s.clearSearch()
 		}
 	case "j":
@@ -594,10 +626,13 @@ func (s *Session) handleReadingKey(key string) bool {
 	case "b", "ctrl+b":
 		s.scrollBy(-s.ViewportHeight())
 	case "G", "shift+g":
+		s.clearFocus()
 		s.setOffset(s.maxOffset())
 	case "h":
+		s.clearFocus()
 		s.goBack()
 	case "l":
+		s.clearFocus()
 		s.goForward()
 	}
 	return false
@@ -652,6 +687,7 @@ func (s *Session) setOffset(offset int) {
 }
 
 func (s *Session) scrollBy(delta int) {
+	s.clearFocus()
 	s.setOffset(s.offset + delta)
 }
 

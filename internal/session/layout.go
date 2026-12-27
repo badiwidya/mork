@@ -24,7 +24,7 @@ func (a lineAnchor) sameOffset(other lineAnchor) bool {
 type linkRegion struct {
 	startCol int // inclusive 0-based terminal column
 	endCol   int // exclusive 0-based terminal column
-	dest     string
+	target   *linkTarget
 }
 
 type laidLine struct {
@@ -38,7 +38,7 @@ type laidLine struct {
 
 type laidImage struct {
 	placement InlineImage
-	dest      string
+	target    *linkTarget
 	cell      image.Point
 }
 
@@ -49,6 +49,7 @@ type layout struct {
 	lines         []string
 	anchors       []lineAnchor
 	links         [][]linkRegion
+	occurrences   []linkOccurrence
 	search        [][]searchFrag
 	searchStreams []string
 	pendingCode   []pendingCodeBlock
@@ -68,7 +69,7 @@ func (l layout) linkAt(lineIdx, col int) (string, bool) {
 	}
 	for _, r := range l.links[lineIdx] {
 		if r.startCol <= col && col < r.endCol {
-			return r.dest, true
+			return r.target.dest, true
 		}
 	}
 	return "", false
@@ -119,7 +120,7 @@ func (l *layout) appendAnchor(anchor lineAnchor) {
 type styledSeg struct {
 	text    string
 	sgrOpen string
-	dest    string
+	target  *linkTarget
 	offset  int
 	width   int
 }
@@ -146,6 +147,7 @@ func buildLayout(doc document, width, maxWidth int, theme config.Theme, cell ima
 	margin := strings.Repeat(" ", leftMargin)
 	emptyRow := pal.emptyRow(width)
 	si := &searchIndex{}
+	indices := make(map[*linkTarget]int)
 	for i, b := range doc.blocks {
 		if i > 0 && !b.tight {
 			lay.lines = append(lay.lines, emptyRow)
@@ -158,16 +160,18 @@ func buildLayout(doc document, width, maxWidth int, theme config.Theme, cell ima
 		if decoded := images[i]; decoded != nil {
 			placed = &laidImage{
 				placement: InlineImage{Image: decoded.img, Key: decoded.key, X: leftMargin, Y: start},
-				dest:      decoded.dest,
+				target:    decoded.target,
 				cell:      cell,
 			}
 		}
 		lines := layoutBlock(b, contentWidth, pal, si, placed)
-		if placed != nil {
-			lay.images = append(lay.images, placed.placement)
-		}
 		for _, ll := range lines {
 			lay.appendLine(i, ll, pal, margin, emptyRow)
+		}
+		if placed != nil {
+			lay.images = append(lay.images, placed.placement)
+		} else {
+			lay.indexBlockLinks(start, indices)
 		}
 		if b.code != nil && b.code.deferHighlight && b.code.highlighted == nil {
 			lay.pendingCode = append(lay.pendingCode, pendingCodeBlock{blockIdx: i, start: start, end: len(lay.lines)})
@@ -267,7 +271,7 @@ func layoutImageRows(img *laidImage, width, prefixWidth int) []laidLine {
 	box.X += prefixWidth
 	rows := make([]laidLine, box.Height)
 	for i := range rows {
-		rows[i].links = []linkRegion{{endCol: box.Width, dest: img.dest}}
+		rows[i].links = []linkRegion{{endCol: box.Width, target: img.target}}
 	}
 	return rows
 }
@@ -475,14 +479,14 @@ func (s *wrapState) addSpan(span inlineSpan, headingLevel int) {
 		s.offset++
 		return
 	}
-	sgrOpen := s.pal.spanSGR(headingLevel, span.style, span.dest != "")
+	sgrOpen := s.pal.spanSGR(headingLevel, span.style, span.target != nil)
 	for i := 0; i < len(span.text); {
 		j := i + 1
 		isSpace := isASCIISpaceByte(span.text[i])
 		for j < len(span.text) && isASCIISpaceByte(span.text[j]) == isSpace {
 			j++
 		}
-		seg := styledSeg{sgrOpen: sgrOpen, dest: span.dest, offset: s.offset + i}
+		seg := styledSeg{sgrOpen: sgrOpen, target: span.target, offset: s.offset + i}
 		if isSpace {
 			s.flushWord()
 			if s.curWidth > 0 && s.pendingSpace.text == "" {
@@ -579,21 +583,21 @@ func (s *wrapState) appendSeg(seg styledSeg) {
 	}
 	s.line.write(seg.sgrOpen, seg.text)
 	s.appendSearchText(seg.text, s.curWidth, seg.width)
-	if seg.dest != "" && seg.width > 0 {
-		s.appendLink(seg.dest, seg.width)
+	if seg.target != nil && seg.width > 0 {
+		s.appendLink(seg.target, seg.width)
 	}
 	s.curWidth += seg.width
 }
 
-func (s *wrapState) appendLink(dest string, width int) {
+func (s *wrapState) appendLink(target *linkTarget, width int) {
 	if n := len(s.curLinks); n > 0 {
 		last := &s.curLinks[n-1]
-		if last.dest == dest && last.endCol == s.curWidth {
+		if last.target == target && last.endCol == s.curWidth {
 			last.endCol += width
 			return
 		}
 	}
-	s.curLinks = append(s.curLinks, linkRegion{startCol: s.curWidth, endCol: s.curWidth + width, dest: dest})
+	s.curLinks = append(s.curLinks, linkRegion{startCol: s.curWidth, endCol: s.curWidth + width, target: target})
 }
 
 func (s *wrapState) appendOversized(segs []styledSeg) {
@@ -612,7 +616,7 @@ func (s *wrapState) appendOversized(segs []styledSeg) {
 			if s.curWidth > 0 && s.curWidth+w > s.availWidth {
 				s.flushLine(pos)
 			}
-			s.appendSeg(styledSeg{text: cluster, sgrOpen: seg.sgrOpen, dest: seg.dest, offset: pos, width: w})
+			s.appendSeg(styledSeg{text: cluster, sgrOpen: seg.sgrOpen, target: seg.target, offset: pos, width: w})
 			pos += len(cluster)
 			rem = rest
 		}
