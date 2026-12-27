@@ -149,7 +149,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.ImageSupportMsg:
 		return m.setImageSupport(msg), nil
 	case tea.WindowSizeMsg:
-		before := m.sixelVisibleImages()
+		before := m.sixelPlacements()
 		m.session.Resize(msg.Width, msg.Height)
 		return m.deferSixelIfMoved(before)
 	case tea.KeyPressMsg:
@@ -158,7 +158,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.stopWatcher()
 			return m, tea.Quit
 		}
-		before := m.sixelVisibleImages()
+		before := m.sixelPlacements()
 		if m.session.HandleKey(key) {
 			m.stopWatcher()
 			return m, tea.Quit
@@ -167,7 +167,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m, settleCmd := m.deferSixelIfMoved(before)
 		return m, tea.Batch(watchCmd, settleCmd)
 	case tea.MouseWheelMsg:
-		before := m.sixelVisibleImages()
+		before := m.sixelPlacements()
 		switch msg.Button {
 		case tea.MouseWheelUp:
 			m.session.HandleWheel(msg.X, msg.Y, -1)
@@ -194,18 +194,18 @@ func (m Model) cancelSixelDeferral() Model {
 	return m
 }
 
-func (m Model) sixelVisibleImages() []session.InlineImage {
+func (m Model) sixelPlacements() []session.InlineImage {
 	if m.imageProtocol != tea.ImageProtocolSixel {
 		return nil
 	}
-	return m.session.VisibleImages()
+	return m.session.ImagePlacements()
 }
 
 func (m Model) deferSixelIfMoved(before []session.InlineImage) (Model, tea.Cmd) {
 	if m.imageProtocol != tea.ImageProtocolSixel {
 		return m, nil
 	}
-	after := m.session.VisibleImages()
+	after := m.session.ImagePlacements()
 	if len(after) == 0 {
 		return m.cancelSixelDeferral(), nil
 	}

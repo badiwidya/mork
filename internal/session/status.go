@@ -94,11 +94,17 @@ func (s *Session) writeStatusLeft(line *styledLine, width int, terminal bool) in
 		parts = append(parts, part)
 		text.WriteString(part.text)
 	}
-	add(statusMessage{text: s.docName})
+	if !s.hasLinkStatus() {
+		add(statusMessage{text: s.docName})
+	}
 	add(s.feedback)
 	showSearch := s.search.active() && !s.helpOpen && s.pendingKey == ""
 	if s.reloadWarning != "" && (s.feedback.text == "" || showSearch) {
 		add(statusMessage{text: s.reloadWarning, open: "\x1b[33m"})
+	}
+
+	if s.focus != nil {
+		add(statusMessage{text: s.focus.target.dest})
 	}
 
 	// Clip the whole label before applying styles so it gets just one ellipsis.

@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -36,13 +37,15 @@ type InlineImage struct {
 	X, Y          int
 	Width, Height int
 	Clip          image.Rectangle
+	target        *linkTarget
 }
 
 type decodedImage struct {
-	img   image.Image
-	key   string
-	bytes int64
-	dest  string
+	img    image.Image
+	key    string
+	bytes  int64
+	target *linkTarget
+	label  string
 }
 
 func localImageRelPath(baseDir, src string) (string, bool) {
@@ -95,8 +98,15 @@ func loadEligibleInlineImage(baseDir string, span inlineSpan, budget int64) *dec
 	if err != nil {
 		return nil
 	}
+	label := span.imageLabel
+	if cellWidth(label) == 0 {
+		label = filepath.Base(rel)
+	}
 	sum := sha256.Sum256(data)
-	return &decodedImage{img: img, key: rel + ":" + hex.EncodeToString(sum[:8]), bytes: size, dest: span.dest}
+	return &decodedImage{
+		img: img, key: rel + ":" + hex.EncodeToString(sum[:8]), bytes: size,
+		target: span.target, label: label,
+	}
 }
 
 func readImageFile(baseDir, rel string) []byte {
@@ -187,7 +197,7 @@ func (s *Session) SetTerminalImageSupport(supported bool, cellWidth, cellHeight 
 	s.rebuildLayout()
 	s.restoreOffset()
 	s.clampTOCState()
-	s.syncSearchAfterLayout()
+	s.syncAfterLayout()
 }
 
 func (s *Session) resolveImages() {
@@ -211,6 +221,21 @@ func (s *Session) resolveImages() {
 }
 
 func (s *Session) VisibleImages() []InlineImage {
+	if s.hints != nil {
+		return nil
+	}
+	images := s.ImagePlacements()
+	if s.focus == nil {
+		return images
+	}
+	return slices.DeleteFunc(images, func(img InlineImage) bool {
+		return img.target == s.focus.target
+	})
+}
+
+// ImagePlacements includes graphics temporarily replaced by link labels so
+// the terminal can distinguish a selection change from a scroll or resize.
+func (s *Session) ImagePlacements() []InlineImage {
 	vh := s.ViewportHeight()
 	if s.helpOpen || s.width <= 0 || vh <= 0 || len(s.layout.images) == 0 {
 		return nil

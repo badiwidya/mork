@@ -49,6 +49,8 @@ type Session struct {
 	hasAnchor     bool
 	snapshot      bool
 	search        searchState
+	focus         *linkOccurrence
+	hints         *hintMode
 	imageMode     config.ImageMode
 	imageCell     image.Point
 	inlineImages  map[int]*decodedImage
@@ -73,7 +75,7 @@ func (s *Session) SetTheme(theme config.Theme) {
 	}
 	s.theme = theme
 	s.rebuildLayout()
-	s.syncSearchAfterLayout()
+	s.syncAfterLayout()
 }
 
 func (s *Session) SetMaxWidth(maxWidth int) {
@@ -84,7 +86,7 @@ func (s *Session) SetMaxWidth(maxWidth int) {
 	s.maxWidth = max(0, maxWidth)
 	s.rebuildLayout()
 	s.restoreOffset()
-	s.syncSearchAfterLayout()
+	s.syncAfterLayout()
 }
 
 func (s *Session) EmptyRow() string {
@@ -104,7 +106,7 @@ func (s *Session) SetBaseDir(dir string) {
 	}
 	s.rebuildLayout()
 	s.clampOffset()
-	s.syncSearchAfterLayout()
+	s.syncAfterLayout()
 }
 
 func (s *Session) SetFilePath(path string) {
@@ -145,6 +147,7 @@ func (s *Session) HandleWheel(x, y, direction int) {
 	if !s.inReadingArea(x, y) || s.search.editing() {
 		return
 	}
+	s.clearFocus()
 	const wheelStep = 3
 	delta := direction * wheelStep
 	if s.tocOpen {
@@ -175,10 +178,15 @@ func (s *Session) HandleClick(x, y int) {
 			return
 		}
 	}
+	s.clearFocus()
 	dest, ok := s.layout.linkAt(s.offset+y, x)
 	if !ok {
 		return
 	}
+	s.activateLink(dest)
+}
+
+func (s *Session) activateLink(dest string) {
 	resolved, err := resolveLink(s.baseDir, dest)
 	if err != nil {
 		s.feedback = statusError(err.Error())
@@ -281,6 +289,11 @@ func (s *Session) rebuildLayout() {
 	}
 }
 
+func (s *Session) syncAfterLayout() {
+	s.syncFocusAfterLayout()
+	s.syncSearchAfterLayout()
+}
+
 func (s *Session) currentAnchor() (lineAnchor, bool) {
 	if s.hasAnchor {
 		return s.anchor, true
@@ -333,6 +346,7 @@ func (s *Session) restoreVisit(v visit, doc document) {
 }
 
 func (s *Session) restoreDocument(v visit, doc document) {
+	s.clearFocus()
 	s.doc = doc
 	s.reloadWarning = ""
 	s.resolveImages()
@@ -406,7 +420,7 @@ func (s *Session) Reload(content []byte) {
 	}
 	s.clampTOCState()
 	s.remapSearchStart(prev.doc)
-	s.syncSearchAfterLayout()
+	s.syncAfterLayout()
 }
 
 func (s *Session) ReloadFailed(err error) {
@@ -437,7 +451,7 @@ func (s *Session) Resize(width, height int) {
 	}
 	s.restoreOffset()
 	s.clampTOCState()
-	s.syncSearchAfterLayout()
+	s.syncAfterLayout()
 }
 
 func (s *Session) ViewportHeight() int {
@@ -456,8 +470,14 @@ func (s *Session) VisibleLines() []string {
 	end := min(start+vh, len(s.layout.lines))
 	s.highlightVisibleCode(start, end)
 	docLines := s.layout.lines[start:end]
+	if s.hints != nil {
+		return s.hintLines(docLines)
+	}
 	if s.search.active() {
 		docLines = s.highlightVisibleLines(docLines, start)
+	}
+	if s.focus != nil {
+		docLines = s.highlightFocus(docLines, start)
 	}
 	if s.tocOpen {
 		panelW, _, vpW := tocLayoutWidths(s.width)
@@ -473,7 +493,7 @@ func (s *Session) VisibleLines() []string {
 			}.render(docLines)
 		}
 	}
-	if s.search.active() {
+	if s.search.active() || s.focus != nil {
 		return docLines
 	}
 	return slices.Clone(docLines)
@@ -518,6 +538,10 @@ func (s *Session) HandleKey(key string) bool {
 	if s.search.editing() {
 		return s.handleSearchKey(key)
 	}
+	if s.hints != nil {
+		s.handleHintKey(key)
+		return false
+	}
 	return s.handleReadingKey(key)
 }
 
@@ -534,31 +558,42 @@ func (s *Session) handleHelpKey(key string) bool {
 	return false
 }
 
-func (s *Session) handleReadingKey(key string) bool {
-	if pending := s.pendingKey; pending != "" {
-		s.pendingKey = ""
+func (s *Session) finishPendingKey(key string) (consumed bool) {
+	pending := s.pendingKey
+	s.pendingKey = ""
+	if s.focus != nil {
+		s.feedback = statusMessage{}
+	} else {
 		s.feedback = s.search.statusText()
-		switch {
-		case pending == "g" && key == "g":
-			s.setOffset(0)
-			return false
-		case pending == "]" && key == "h":
-			s.stepBlock(blockHeading, 1)
-			return false
-		case pending == "[" && key == "h":
-			s.stepBlock(blockHeading, -1)
-			return false
-		case pending == "]" && key == "c":
-			s.stepBlock(blockCode, 1)
-			return false
-		case pending == "[" && key == "c":
-			s.stepBlock(blockCode, -1)
-			return false
-		case key == "esc":
-			return false
-		}
+	}
+	switch pending + key {
+	case "gl":
+		s.startHints()
+	case "gg":
+		s.clearFocus()
+		s.setOffset(0)
+	case "]h":
+		s.stepBlock(blockHeading, 1)
+	case "[h":
+		s.stepBlock(blockHeading, -1)
+	case "]c":
+		s.stepBlock(blockCode, 1)
+	case "[c":
+		s.stepBlock(blockCode, -1)
+	default:
+		return key == "esc"
+	}
+	return true
+}
+
+func (s *Session) handleReadingKey(key string) bool {
+	if s.pendingKey != "" && s.finishPendingKey(key) {
+		return false
 	}
 	if key == "g" || key == "]" || key == "[" {
+		if key != "g" {
+			s.clearFocus()
+		}
 		s.pendingKey = key
 		s.feedback = statusMessage{text: key}
 		return false
@@ -567,18 +602,33 @@ func (s *Session) handleReadingKey(key string) bool {
 	switch key {
 	case "q":
 		return true
+	case "enter":
+		if s.focus != nil {
+			s.activateLink(s.focus.target.dest)
+		}
+	case "tab":
+		s.stepLink(1)
+	case "shift+tab":
+		s.stepLink(-1)
 	case "?":
+		s.clearFocus()
 		s.openHelp()
 	case "t":
+		s.clearFocus()
 		s.toggleTOC(true)
 	case "/":
+		s.clearFocus()
 		s.startSearch()
 	case "n":
+		s.clearFocus()
 		s.stepSearch(1)
 	case "N":
+		s.clearFocus()
 		s.stepSearch(-1)
 	case "esc":
-		if s.search.confirmed() {
+		if s.focus != nil {
+			s.clearFocus()
+		} else if s.search.confirmed() {
 			s.clearSearch()
 		}
 	case "j":
@@ -594,10 +644,13 @@ func (s *Session) handleReadingKey(key string) bool {
 	case "b", "ctrl+b":
 		s.scrollBy(-s.ViewportHeight())
 	case "G", "shift+g":
+		s.clearFocus()
 		s.setOffset(s.maxOffset())
 	case "h":
+		s.clearFocus()
 		s.goBack()
 	case "l":
+		s.clearFocus()
 		s.goForward()
 	}
 	return false
@@ -652,6 +705,7 @@ func (s *Session) setOffset(offset int) {
 }
 
 func (s *Session) scrollBy(delta int) {
+	s.clearFocus()
 	s.setOffset(s.offset + delta)
 }
 

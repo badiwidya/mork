@@ -294,6 +294,18 @@ func TestModelInlineImageImmediateKeys(t *testing.T) {
 	}
 }
 
+func TestModelSixelRestoresImageImmediatelyAfterSelection(t *testing.T) {
+	t.Parallel()
+
+	m := scrollingImageModel(t, tea.ImageProtocolSixel)
+	m = updateNoCmd(t, m, tea.KeyPressMsg{Code: tea.KeyTab})
+	if len(m.View().Images) != 0 {
+		t.Fatal("focused image covers its placeholder")
+	}
+	m, _ = updateModel(t, m, tea.KeyPressMsg{Code: tea.KeyEscape})
+	wantImageClip(t, m, image.Rect(0, 0, 40, 9))
+}
+
 func TestModelSixelResizeDefersRedraw(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {

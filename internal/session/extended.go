@@ -138,7 +138,7 @@ func extractInlinesAfterOffset(parent ast.Node, src []byte, offset int) []inline
 	}
 	extractor := &inlineExtractor{src: src}
 	for ; child != nil; child = child.NextSibling() {
-		extractor.appendInline(child, stylePlain, "")
+		extractor.appendInline(child, stylePlain, nil)
 	}
 	return extractor.spans
 }

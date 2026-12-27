@@ -71,7 +71,7 @@ const (
 	searchConfirmed
 )
 
-type searchSpan struct {
+type lineSpan struct {
 	lineIdx  int
 	startCol int
 	endCol   int
@@ -83,13 +83,13 @@ type searchMatch struct {
 	endByte   int
 	firstLine int
 	lastLine  int
-	spans     []searchSpan
+	spans     []lineSpan
 }
 
 type matchColSpan struct {
 	startCol int
 	endCol   int
-	active   bool
+	open     string
 }
 
 type searchState struct {
@@ -312,8 +312,8 @@ func appendStreamMatches(
 	return matches
 }
 
-func collectMatchSpans(streamText string, lineFrags []streamLineFrag, startByte, endByte int) []searchSpan {
-	var spans []searchSpan
+func collectMatchSpans(streamText string, lineFrags []streamLineFrag, startByte, endByte int) []lineSpan {
+	var spans []lineSpan
 	for _, lf := range lineFrags {
 		if lf.frag.startByte >= endByte {
 			break
@@ -326,7 +326,7 @@ func collectMatchSpans(streamText string, lineFrags []streamLineFrag, startByte,
 			spans[n-1].endCol = ec
 			continue
 		}
-		spans = append(spans, searchSpan{lineIdx: lf.lineIdx, startCol: sc, endCol: ec})
+		spans = append(spans, lineSpan{lineIdx: lf.lineIdx, startCol: sc, endCol: ec})
 	}
 	return spans
 }
@@ -573,7 +573,7 @@ func (s *Session) syncSearchAfterLayout() {
 	case s.search.current >= len(matches):
 		s.search.current = len(matches) - 1
 	}
-	if !s.helpOpen && s.pendingKey == "" {
+	if !s.helpOpen && s.pendingKey == "" && s.focus == nil {
 		s.feedback = s.search.statusText()
 	}
 }
@@ -585,11 +585,15 @@ func (s *Session) highlightVisibleLines(docLines []string, startLine int) []stri
 	endLine := startLine + len(docLines)
 	byRow := make([][]matchColSpan, len(docLines))
 	hasAny := false
+	pal := paletteForTheme(s.theme)
 	for i, match := range s.search.matches {
 		if match.lastLine < startLine || match.firstLine >= endLine {
 			continue
 		}
-		active := i == s.search.current
+		open := pal.searchMatchOpen
+		if i == s.search.current {
+			open = pal.searchActiveOpen
+		}
 		for _, span := range match.spans {
 			if span.lineIdx < startLine || span.lineIdx >= endLine {
 				continue
@@ -598,7 +602,7 @@ func (s *Session) highlightVisibleLines(docLines []string, startLine int) []stri
 			byRow[row] = append(byRow[row], matchColSpan{
 				startCol: span.startCol,
 				endCol:   span.endCol,
-				active:   active,
+				open:     open,
 			})
 			hasAny = true
 		}
@@ -606,19 +610,18 @@ func (s *Session) highlightVisibleLines(docLines []string, startLine int) []stri
 	if !hasAny {
 		return slices.Clone(docLines)
 	}
-	pal := paletteForTheme(s.theme)
 	out := make([]string, len(docLines))
 	for r, line := range docLines {
 		if len(byRow[r]) == 0 {
 			out[r] = line
 			continue
 		}
-		out[r] = highlightLine(line, byRow[r], pal)
+		out[r] = highlightLine(line, byRow[r])
 	}
 	return out
 }
 
-func highlightLine(line string, spans []matchColSpan, pal palette) string {
+func highlightLine(line string, spans []matchColSpan) string {
 	slices.SortFunc(spans, func(a, b matchColSpan) int {
 		if a.startCol != b.startCol {
 			return a.startCol - b.startCol
@@ -643,7 +646,7 @@ func highlightLine(line string, spans []matchColSpan, pal palette) string {
 		if nextEsc >= 0 {
 			chunk = line[i : i+nextEsc]
 		}
-		col, spanIdx, inSpan = highlightTextChunk(&b, chunk, spans, pal, activeSGR, col, spanIdx, inSpan)
+		col, spanIdx, inSpan = highlightTextChunk(&b, chunk, spans, activeSGR, col, spanIdx, inSpan)
 		i += len(chunk)
 	}
 	if inSpan >= 0 {
@@ -660,15 +663,21 @@ func writeHighlightEscape(b *strings.Builder, line string, start int, activeSGR 
 	}
 	end := consumeCSISequence(line, start)
 	seq := line[start:end]
-	if seq == sgrReset || seq == "\x1b[m" {
-		activeSGR = ""
-	} else if line[end-1] == 'm' {
-		activeSGR += seq
-	}
+	activeSGR = updateSGR(activeSGR, seq)
 	if inSpan < 0 {
 		b.WriteString(seq)
 	}
 	return end, activeSGR
+}
+
+func updateSGR(active, seq string) string {
+	if seq == sgrReset || seq == "\x1b[m" {
+		return ""
+	}
+	if strings.HasSuffix(seq, "m") {
+		return active + seq
+	}
+	return active
 }
 
 func consumeCSISequence(s string, start int) int {
@@ -686,7 +695,6 @@ func highlightTextChunk(
 	b *strings.Builder,
 	chunk string,
 	spans []matchColSpan,
-	pal palette,
 	activeSGR string,
 	col, spanIdx, inSpan int,
 ) (int, int, int) {
@@ -700,7 +708,7 @@ func highlightTextChunk(
 		}
 		target := matchSpanAt(spans, spanIdx, col)
 		if target != inSpan {
-			switchHighlightSpan(b, spans, pal, activeSGR, inSpan, target)
+			switchHighlightSpan(b, spans, activeSGR, inSpan, target)
 			inSpan = target
 		}
 		b.WriteString(cluster)
@@ -717,7 +725,7 @@ func matchSpanAt(spans []matchColSpan, spanIdx, col int) int {
 	return -1
 }
 
-func switchHighlightSpan(b *strings.Builder, spans []matchColSpan, pal palette, activeSGR string, prev, next int) {
+func switchHighlightSpan(b *strings.Builder, spans []matchColSpan, activeSGR string, prev, next int) {
 	if prev >= 0 {
 		b.WriteString(sgrReset)
 		b.WriteString(activeSGR)
@@ -725,9 +733,5 @@ func switchHighlightSpan(b *strings.Builder, spans []matchColSpan, pal palette, 
 	if next < 0 {
 		return
 	}
-	if spans[next].active {
-		b.WriteString(pal.searchActiveOpen)
-		return
-	}
-	b.WriteString(pal.searchMatchOpen)
+	b.WriteString(spans[next].open)
 }
