@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/zlib"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"hash/crc32"
 	"image"
@@ -529,6 +530,156 @@ func TestInlineImagesRespectDocumentBudget(t *testing.T) {
 		t.Fatalf("VisibleImages() count = %d, want two 64 MiB image budgets", len(imgs))
 	}
 	imageWantTextContains(t, s, "[image: Three]")
+}
+
+func newMapSession(t *testing.T, doc string, width int) (*session.Session, *openerRecorder, string) {
+	t.Helper()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "map.png")
+	writeInlineFixture(t, path, 120, 60, color.White)
+	s := newLinkedSession(dir, "guide.md", doc, width)
+	s.SetImageMode(config.ImageModeSixel)
+	s.SetTerminalImageSupport(true, 10, 20)
+	rec := &openerRecorder{}
+	s.SetExternalOpener(rec.open)
+	return s, rec, path
+}
+
+func TestInlineImageFocusWithZeroWidthAlt(t *testing.T) {
+	t.Parallel()
+
+	s, _, _ := newMapSession(t, "![&#8203;](map.png)", 40)
+	pressKeys(t, s, "tab")
+	wantTopContains(t, s, terminalFocus+"map.png")
+}
+
+func TestInlineImageFocusPreservesLayout(t *testing.T) {
+	t.Parallel()
+
+	s, rec, path := newMapSession(t, "![Map](map.png)\n\n[Next](next.md)", 40)
+	original := s.VisibleLines()
+	img := onlyVisibleImage(t, s)
+	if img.Height != 3 || !strings.Contains(stripANSI(original[4]), "Next") {
+		t.Fatalf("want three image rows followed by a gap and Next, got %q", original)
+	}
+	pressKeys(t, s, "g", "l")
+	if lines := s.VisibleLines(); len(lines) != len(original) || !strings.HasPrefix(stripANSI(lines[4]), "Next") {
+		t.Fatalf("hints moved the paragraph after the image: %q", lines)
+	}
+	pressKeys(t, s, "esc")
+	wantUnchanged(t, s, original)
+
+	for _, key := range []string{"tab", "shift+tab"} {
+		pressKeys(t, s, key)
+		wantStatusContains(t, s, "map.png")
+		wantTopContains(t, s, terminalFocus+"Map")
+		if len(s.VisibleImages()) != 0 || s.VisibleLines()[4] != original[4] {
+			t.Fatalf("after %s, want placeholder with Next unchanged", key)
+		}
+		pressKeys(t, s, key)
+		wantStatusContains(t, s, "next.md")
+		if got := onlyVisibleImage(t, s); got != img {
+			t.Fatalf("after %s, image moved: %+v", key, got)
+		}
+	}
+	wantOpenerCalls(t, rec, nil)
+	rec.err = errors.New("viewer failed")
+	pressKeys(t, s, "tab", "enter")
+	wantStatusContains(t, s, "viewer failed")
+	wantOpenerCalls(t, rec, []string{path})
+	wantTopContains(t, s, terminalFocus+"Map")
+	rec.err = nil
+	pressKeys(t, s, "enter")
+	wantOpenerCalls(t, rec, []string{path, path})
+	wantTopContains(t, s, terminalFocus+"Map")
+	pressKeys(t, s, "esc")
+	wantUnchanged(t, s, original)
+}
+
+func TestInlineImageFocusAfterReflow(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	writeInlineFixture(t, filepath.Join(dir, "a.png"), 100, 60, color.White)
+	const doc = "![Transit map](a.png)\n\nAfter\n\nLast"
+	s := newLinkedSession(dir, "guide.md", doc, 32)
+	s.SetImageMode(config.ImageModeSixel)
+	s.SetTerminalImageSupport(true, 10, 20)
+	s.SetTheme(config.ThemeLight)
+	pressKeys(t, s, "tab", "g", "l")
+	s.Resize(8, 6)
+	if got := stripANSI(topLine(t, s)); got != "Transit…" {
+		t.Fatalf("after narrowing, want focused label fitted to eight cells, got %q", got)
+	}
+	s.Resize(16, 6)
+	line := topLine(t, s)
+	if stripANSI(line) != "Transit m…      " || strings.Contains(line, "\x1b[0m ") {
+		t.Fatalf("want truncated label and light background after focus, got %q", line)
+	}
+	pressKeys(t, s, "j")
+	if img := onlyVisibleImage(t, s); img.Y != -1 {
+		t.Fatalf("after scrolling, image Y = %d, want -1", img.Y)
+	}
+	pressKeys(t, s, "shift+tab", "g", "l")
+	s.Reload([]byte(doc))
+	if img := onlyVisibleImage(t, s); img.Y != -1 {
+		t.Fatalf("after reload, image Y = %d, want -1", img.Y)
+	}
+	wantStatusContains(t, s, "guide.md")
+}
+
+func TestInlineImageHintsWithClipping(t *testing.T) {
+	t.Parallel()
+
+	s, rec, path := newMapSession(t, "> ![Map](map.png)\n\n![](map.png)\n\nAfter", 32)
+	pressKeys(t, s, "j")
+	before := s.VisibleImages()
+	if len(before) != 2 || before[0].Y != -1 || before[1].Y != 3 {
+		t.Fatalf("want two clipped images, got %+v", before)
+	}
+	pressKeys(t, s, "g", "l")
+	lines := s.VisibleLines()
+	if len(s.VisibleImages()) != 0 || strings.Count(joinedVisible(s), terminalHint) != 2 {
+		t.Fatalf("want one hint per image and no graphics, got %q", lines)
+	}
+	if !strings.HasPrefix(stripANSI(lines[0]), "│ Map") || !strings.HasPrefix(stripANSI(lines[3]), "map.png") {
+		t.Fatalf("want alt text and filename on first visible rows, got %q", lines)
+	}
+	first, second := imageHint(t, lines[0]), imageHint(t, lines[3])
+	if first == second {
+		t.Fatalf("both images have hint %q", first)
+	}
+	pressKeys(t, s, strings.Split(first, "")...)
+	wantTopContains(t, s, terminalFocus+"Map")
+	wantStatusContains(t, s, "map.png")
+	if onlyVisibleImage(t, s) != before[1] {
+		t.Fatal("second image did not return in place")
+	}
+	pressKeys(t, s, "g", "l", "esc")
+	wantTopContains(t, s, terminalFocus+"Map")
+	pressKeys(t, s, "g", "l")
+	pressKeys(t, s, strings.Split(second, "")...)
+	wantVisibleContains(t, s, terminalFocus+"map.png")
+	if onlyVisibleImage(t, s) != before[0] {
+		t.Fatal("first image did not return in place")
+	}
+	wantOpenerCalls(t, rec, nil)
+	pressKeys(t, s, "g", "l")
+	s.HandleClick(11, 4)
+	wantOpenerCalls(t, rec, []string{path})
+	if !slices.Equal(s.VisibleImages(), before) {
+		t.Fatal("click did not restore both graphics")
+	}
+}
+
+func imageHint(t *testing.T, line string) string {
+	t.Helper()
+	_, rest, _ := strings.Cut(line, terminalHint)
+	label, _, ok := strings.Cut(rest, "\x1b[0m")
+	if !ok || label == "" {
+		t.Fatalf("missing image hint in %q", line)
+	}
+	return label
 }
 
 func TestInlineImageClickPreservesVisit(t *testing.T) {

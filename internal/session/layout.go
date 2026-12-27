@@ -38,7 +38,6 @@ type laidLine struct {
 
 type laidImage struct {
 	placement InlineImage
-	target    *linkTarget
 	cell      image.Point
 }
 
@@ -157,10 +156,10 @@ func buildLayout(doc document, width, maxWidth int, theme config.Theme, cell ima
 		}
 		start := len(lay.lines)
 		var placed *laidImage
-		if decoded := images[i]; decoded != nil {
+		decoded := images[i]
+		if decoded != nil {
 			placed = &laidImage{
-				placement: InlineImage{Image: decoded.img, Key: decoded.key, X: leftMargin, Y: start},
-				target:    decoded.target,
+				placement: InlineImage{Image: decoded.img, Key: decoded.key, X: leftMargin, Y: start, target: decoded.target},
 				cell:      cell,
 			}
 		}
@@ -168,10 +167,10 @@ func buildLayout(doc document, width, maxWidth int, theme config.Theme, cell ima
 		for _, ll := range lines {
 			lay.appendLine(i, ll, pal, margin, emptyRow)
 		}
+		lay.indexBlockLinks(start, indices)
 		if placed != nil {
 			lay.images = append(lay.images, placed.placement)
-		} else {
-			lay.indexBlockLinks(start, indices)
+			lay.occurrences[indices[decoded.target]].imageLabel = truncateCells(decoded.label, placed.placement.Width)
 		}
 		if b.code != nil && b.code.deferHighlight && b.code.highlighted == nil {
 			lay.pendingCode = append(lay.pendingCode, pendingCodeBlock{blockIdx: i, start: start, end: len(lay.lines)})
@@ -271,7 +270,7 @@ func layoutImageRows(img *laidImage, width, prefixWidth int) []laidLine {
 	box.X += prefixWidth
 	rows := make([]laidLine, box.Height)
 	for i := range rows {
-		rows[i].links = []linkRegion{{endCol: box.Width, target: img.target}}
+		rows[i].links = []linkRegion{{endCol: box.Width, target: box.target}}
 	}
 	return rows
 }

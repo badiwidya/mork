@@ -8,10 +8,11 @@ var (
 )
 
 type linkOccurrence struct {
-	target    *linkTarget
-	index     int
-	copyIndex int
-	spans     []lineSpan
+	target     *linkTarget
+	imageLabel string
+	index      int
+	copyIndex  int
+	spans      []lineSpan
 }
 
 func (l *layout) indexBlockLinks(start int, indices map[*linkTarget]int) {
@@ -154,13 +155,23 @@ func (l linkOccurrence) nearestLine(top, dir int) int {
 
 func (s *Session) highlightFocus(lines []string, start int) []string {
 	out := slices.Clone(lines)
-	open := paletteForTheme(s.theme).focusOpen
+	pal := paletteForTheme(s.theme)
 	for _, span := range s.focus.spans {
 		row := span.lineIdx - start
-		if row >= 0 && row < len(out) {
-			cols := matchColSpan{startCol: span.startCol, endCol: span.endCol, open: open}
-			out[row] = highlightLine(out[row], []matchColSpan{cols})
+		if row < 0 || row >= len(out) {
+			continue
 		}
+		if label := s.focus.imageLabel; label != "" {
+			line := styledLine{base: pal.baseOpen()}
+			for _, cell := range hintCells(out[row], span.startCol) {
+				line.write(cell.open, cell.text)
+			}
+			line.write(pal.focusOpen, label)
+			out[row] = pal.padSurfaceLine(line.finish(), span.startCol+cellWidth(label), s.width)
+			break
+		}
+		cols := matchColSpan{startCol: span.startCol, endCol: span.endCol, open: pal.focusOpen}
+		out[row] = highlightLine(out[row], []matchColSpan{cols})
 	}
 	return out
 }

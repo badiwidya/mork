@@ -25,10 +25,16 @@ func (s *Session) startHints() {
 		link := &s.layout.occurrences[i]
 		hint := linkHint{link: link}
 		for _, span := range link.spans {
-			if span.lineIdx >= s.offset && span.lineIdx < bottom && span.startCol < s.width {
-				span.lineIdx -= s.offset
-				span.endCol = min(span.endCol, s.width)
-				hint.spans = append(hint.spans, span)
+			if span.lineIdx < s.offset || span.lineIdx >= bottom || span.startCol >= s.width {
+				continue
+			}
+			span.lineIdx -= s.offset
+			span.endCol = min(span.endCol, s.width)
+			hint.spans = append(hint.spans, span)
+			if link.imageLabel != "" {
+				// Only the first visible image row carries the placeholder.
+				hint.spans[0].endCol = span.startCol + cellWidth(link.imageLabel)
+				break
 			}
 		}
 		if len(hint.spans) > 0 {
@@ -148,6 +154,10 @@ func (s *Session) hintLines(lines []string) []string {
 		bright := strings.HasPrefix(hint.label, s.hints.prefix)
 		for _, span := range hint.spans {
 			row := rows[span.lineIdx]
+			if label := hint.link.imageLabel; label != "" {
+				text := pal.apply(pal.spanSGR(0, styleLink, true), label)
+				copy(row[span.startCol:], hintCells(text, span.endCol-span.startCol))
+			}
 			for col := span.startCol; col < span.endCol; col++ {
 				row[col].occupied = true
 				row[col].bright = bright
