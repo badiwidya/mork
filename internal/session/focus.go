@@ -2,7 +2,10 @@ package session
 
 import "slices"
 
-var noLinks = statusMessage{text: "No links"}
+var (
+	noLinks       = statusMessage{text: "No links"}
+	noLinksInView = statusMessage{text: "No links in view"}
+)
 
 type linkOccurrence struct {
 	target    *linkTarget
@@ -52,6 +55,10 @@ func (l linkOccurrence) visible(top, bottom int) bool {
 }
 
 func (s *Session) syncFocusAfterLayout() {
+	s.hints = nil
+	if s.feedback == noLinksInView {
+		s.feedback = s.search.statusText()
+	}
 	if s.focus == nil {
 		return
 	}
@@ -65,8 +72,13 @@ func (s *Session) syncFocusAfterLayout() {
 	s.clearFocus()
 }
 
+func (s *Session) hasLinkStatus() bool {
+	return s.focus != nil || s.feedback == noLinks || s.feedback == noLinksInView
+}
+
 func (s *Session) clearFocus() {
-	if s.focus != nil || s.feedback == noLinks {
+	s.hints = nil
+	if s.hasLinkStatus() {
 		s.focus = nil
 		s.feedback = s.search.statusText()
 	}

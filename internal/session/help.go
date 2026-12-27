@@ -18,7 +18,8 @@ var helpEntries = []string{
 	"  q / Esc               Close help or contents (q quits while reading)",
 	"  /, n / N              Search text, next / previous match",
 	"  Tab / Shift+Tab       Focus next / previous link",
-	"  Enter / Esc           Open / clear focused link",
+	"  gl                    Type a hint to focus a visible link",
+	"  Enter / Esc           Open focused link / cancel hints or clear focus",
 	"  Mouse wheel           Scroll 3 rows under the pointer",
 }
 

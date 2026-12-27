@@ -663,15 +663,21 @@ func writeHighlightEscape(b *strings.Builder, line string, start int, activeSGR 
 	}
 	end := consumeCSISequence(line, start)
 	seq := line[start:end]
-	if seq == sgrReset || seq == "\x1b[m" {
-		activeSGR = ""
-	} else if line[end-1] == 'm' {
-		activeSGR += seq
-	}
+	activeSGR = updateSGR(activeSGR, seq)
 	if inSpan < 0 {
 		b.WriteString(seq)
 	}
 	return end, activeSGR
+}
+
+func updateSGR(active, seq string) string {
+	if seq == sgrReset || seq == "\x1b[m" {
+		return ""
+	}
+	if strings.HasSuffix(seq, "m") {
+		return active + seq
+	}
+	return active
 }
 
 func consumeCSISequence(s string, start int) int {

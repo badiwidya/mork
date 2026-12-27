@@ -51,6 +51,7 @@ type palette struct {
 	statusOpen        string
 	tocCursorOpen     string
 	focusOpen         string
+	hintOpen          string
 	searchMatchOpen   string
 	searchActiveOpen  string
 }
@@ -95,6 +96,7 @@ func paletteForTheme(t config.Theme) palette {
 			statusOpen:       lightHighlightOpen,
 			tocCursorOpen:    lightHighlightOpen,
 			focusOpen:        "\x1b[1;38;2;250;250;248;48;2;9;105;218m",
+			hintOpen:         "\x1b[1;38;2;250;250;248;48;2;191;57;137m",
 			searchMatchOpen:  "\x1b[48;2;158;219;250;38;2;36;41;47m",
 			searchActiveOpen: "\x1b[48;2;245;166;35;38;2;24;26;31;1m",
 		}
@@ -136,6 +138,7 @@ func paletteForTheme(t config.Theme) palette {
 			statusOpen:       darkHighlightOpen,
 			tocCursorOpen:    darkHighlightOpen,
 			focusOpen:        "\x1b[1;38;2;24;26;31;48;2;97;175;239m",
+			hintOpen:         "\x1b[1;38;2;24;26;31;48;2;198;120;221m",
 			searchMatchOpen:  "\x1b[48;2;45;92;128;38;2;240;244;248m",
 			searchActiveOpen: "\x1b[48;2;229;192;123;38;2;24;26;31;1m",
 		}
@@ -178,6 +181,7 @@ func terminalPalette() palette {
 		},
 		tocCursorOpen:    "\x1b[1;36m",
 		focusOpen:        "\x1b[1;30;46m",
+		hintOpen:         "\x1b[1;30;105m",
 		searchMatchOpen:  "\x1b[1;4m",
 		searchActiveOpen: "\x1b[1;43;30m",
 	}

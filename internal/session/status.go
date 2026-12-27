@@ -94,7 +94,7 @@ func (s *Session) writeStatusLeft(line *styledLine, width int, terminal bool) in
 		parts = append(parts, part)
 		text.WriteString(part.text)
 	}
-	if s.focus == nil && s.feedback != noLinks {
+	if !s.hasLinkStatus() {
 		add(statusMessage{text: s.docName})
 	}
 	add(s.feedback)

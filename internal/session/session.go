@@ -50,6 +50,7 @@ type Session struct {
 	snapshot      bool
 	search        searchState
 	focus         *linkOccurrence
+	hints         *hintMode
 	imageMode     config.ImageMode
 	imageCell     image.Point
 	inlineImages  map[int]*decodedImage
@@ -469,6 +470,9 @@ func (s *Session) VisibleLines() []string {
 	end := min(start+vh, len(s.layout.lines))
 	s.highlightVisibleCode(start, end)
 	docLines := s.layout.lines[start:end]
+	if s.hints != nil {
+		return s.hintLines(docLines)
+	}
 	if s.search.active() {
 		docLines = s.highlightVisibleLines(docLines, start)
 	}
@@ -534,6 +538,10 @@ func (s *Session) HandleKey(key string) bool {
 	if s.search.editing() {
 		return s.handleSearchKey(key)
 	}
+	if s.hints != nil {
+		s.handleHintKey(key)
+		return false
+	}
 	return s.handleReadingKey(key)
 }
 
@@ -550,32 +558,42 @@ func (s *Session) handleHelpKey(key string) bool {
 	return false
 }
 
-func (s *Session) handleReadingKey(key string) bool {
-	if pending := s.pendingKey; pending != "" {
-		s.pendingKey = ""
+func (s *Session) finishPendingKey(key string) (consumed bool) {
+	pending := s.pendingKey
+	s.pendingKey = ""
+	if s.focus != nil {
+		s.feedback = statusMessage{}
+	} else {
 		s.feedback = s.search.statusText()
-		switch {
-		case pending == "g" && key == "g":
-			s.setOffset(0)
-			return false
-		case pending == "]" && key == "h":
-			s.stepBlock(blockHeading, 1)
-			return false
-		case pending == "[" && key == "h":
-			s.stepBlock(blockHeading, -1)
-			return false
-		case pending == "]" && key == "c":
-			s.stepBlock(blockCode, 1)
-			return false
-		case pending == "[" && key == "c":
-			s.stepBlock(blockCode, -1)
-			return false
-		case key == "esc":
-			return false
-		}
+	}
+	switch pending + key {
+	case "gl":
+		s.startHints()
+	case "gg":
+		s.clearFocus()
+		s.setOffset(0)
+	case "]h":
+		s.stepBlock(blockHeading, 1)
+	case "[h":
+		s.stepBlock(blockHeading, -1)
+	case "]c":
+		s.stepBlock(blockCode, 1)
+	case "[c":
+		s.stepBlock(blockCode, -1)
+	default:
+		return key == "esc"
+	}
+	return true
+}
+
+func (s *Session) handleReadingKey(key string) bool {
+	if s.pendingKey != "" && s.finishPendingKey(key) {
+		return false
 	}
 	if key == "g" || key == "]" || key == "[" {
-		s.clearFocus()
+		if key != "g" {
+			s.clearFocus()
+		}
 		s.pendingKey = key
 		s.feedback = statusMessage{text: key}
 		return false
