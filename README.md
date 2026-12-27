@@ -15,13 +15,13 @@ install -Dm755 mork "$HOME/.local/bin/mork"
 **With Go**, install the latest release and add your Go binary directory (usually `~/go/bin`) to your `PATH`.
 
 ```sh
-CGO_ENABLE=0 go install github.com/badiwidya/mork/cmd/mork@latest
+go install github.com/badiwidya/mork/cmd/mork@latest
 ```
 
 **From source**, run these commands at the repository root.
 
 ```sh
-CGO_ENABLE=0 go build -o bin/mork ./cmd/mork
+go build -o bin/mork ./cmd/mork
 ./bin/mork
 ```
 
@@ -37,26 +37,7 @@ git show HEAD:README.md | mork
 
 File previews refresh when you save changes. Piped input opens as a snapshot once the pipe closes. Both use an interactive terminal.
 
-Run `mork --help` for all available options.
-
-## Keybindings
-
-| Keys                | Action                                                                 |
-| ------------------- | ---------------------------------------------------------------------- |
-| `j` / `k`           | Scroll down / up one line                                              |
-| `Ctrl+d` / `Ctrl+u` | Scroll down / up half a page                                           |
-| `f` / `b`           | Scroll down / up one page                                              |
-| `gg` / `G`          | Jump to the start / end                                                |
-| `]h` / `[h`         | Jump to the next / previous heading                                    |
-| `]c` / `[c`         | Jump to the next / previous code block                                 |
-| `h` / `l`           | Go back / forward after following a link                               |
-| `/`                 | Search as you type. Press `Enter` to confirm or `Esc` to cancel.       |
-| `n` / `N`           | Jump to the next / previous match                                      |
-| `t`                 | Toggle the table of contents. Select with `j` / `k` and press `Enter`. |
-| `?`                 | Show help                                                              |
-| `q`                 | Close help or the table of contents, or quit while reading             |
-
-Click a link to follow it. Move the pointer over the preview or the table of contents to scroll that area with the wheel. Each step scrolls three rows without a click.
+Run `mork --help` for command-line options. Press `?` while reading to see keyboard shortcuts, or `q` to quit.
 
 ## Configuration
 
