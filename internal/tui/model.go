@@ -267,7 +267,7 @@ func (m Model) View() tea.View {
 	view.MouseMode = tea.MouseModeCellMotion
 
 	vh := m.session.ViewportHeight()
-	status := m.session.StatusLine()
+	status := m.session.StyledStatusLine()
 	if vh == 0 && status == "" {
 		return view
 	}
@@ -279,8 +279,7 @@ func (m Model) View() tea.View {
 		rows = append(rows, emptyRow)
 	}
 	if status != "" {
-		open, reset := m.session.StatusBarStyle()
-		rows = append(rows, open+status+reset)
+		rows = append(rows, status)
 	}
 
 	view.Content = strings.Join(rows, "\n")

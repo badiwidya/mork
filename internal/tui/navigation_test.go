@@ -72,8 +72,9 @@ func TestModelNavigationKeys(t *testing.T) {
 		if !slices.Equal(lines[:5], want) {
 			t.Errorf("after %s viewport = %q, want %q", step.name, lines[:5], want)
 		}
-		if !strings.HasPrefix(lines[5], "\x1b[7m") || !strings.HasSuffix(lines[5], "\x1b[0m") {
-			t.Errorf("after %s status row = %q, want reverse-video status line", step.name, lines[5])
+		hasBadge := strings.Contains(lines[5], "\x1b[30;46m") && strings.HasSuffix(lines[5], "\x1b[0m")
+		if strings.Contains(lines[5], "\x1b[7m") || !hasBadge {
+			t.Errorf("after %s status row = %q, want progress badge and reset without reverse video", step.name, lines[5])
 		}
 	}
 }
@@ -153,7 +154,7 @@ func TestModelViewPinsStatusBarToBottom(t *testing.T) {
 			t.Errorf("lines[%d] = %q, want empty padding row", i, lines[i])
 		}
 	}
-	wantStatus := "\x1b[7m" + s.StatusLine() + "\x1b[0m"
+	wantStatus := " note.md \x1b[2m" + strings.Repeat("─", 15) + "\x1b[0m \x1b[30;46m All \x1b[0m"
 	if lines[4] != wantStatus {
 		t.Errorf("lines[4] = %q, want %q", lines[4], wantStatus)
 	}

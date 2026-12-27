@@ -813,13 +813,20 @@ func TestSearchThemesReloadTOCAndHelp(t *testing.T) {
 		t.Parallel()
 
 		s := session.New([]byte("find target here"), 60, 4)
+		s.SetDocumentName("doc.md")
 		typeSearch(t, s, "target")
 		pressKeys(t, s, "enter")
 		s.ReloadFailed(errors.New("disk missing"))
 		wantStatusContains(t, s, "/target", "1/1", "reload failed: disk missing")
+		wantStyledStatus(t, s, " doc.md · /target · \x1b[33mreload failed: disk missing\x1b[0m "+
+			"\x1b[2m──\x1b[0m \x1b[36m1/1\x1b[0m \x1b[30;46m All \x1b[0m")
 
 		s.Resize(70, 4)
 		wantStatusContains(t, s, "/target", "1/1", "reload failed: disk missing")
+
+		s.Reload([]byte("updated"))
+		wantStyledStatus(t, s, " doc.md · /target \x1b[2m"+strings.Repeat("─", 42)+
+			"\x1b[0m \x1b[36m0/0\x1b[0m \x1b[30;46m All \x1b[0m")
 	})
 
 	t.Run("SetBaseDir re-syncs search after image placeholder update", func(t *testing.T) {

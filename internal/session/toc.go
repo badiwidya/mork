@@ -151,7 +151,10 @@ func (v tocView) entryCell(entry tocEntry, selected bool, minLevel int) string {
 	}
 	padded := padTOCPlain(truncateCells(prefix+indent+entry.text, v.panelW), v.panelW)
 	if selected {
-		return v.pal.statusOpen + padded + sgrReset
+		if v.panelW == 1 && !v.pal.hasSurface() {
+			padded = "▸"
+		}
+		return v.pal.tocCursorOpen + padded + sgrReset
 	}
 	return v.pal.padSurfaceLine(padded, v.panelW, v.panelW)
 }
@@ -188,8 +191,7 @@ func (s *Session) handleTOCKey(key string) bool {
 	case "t", "q", "esc":
 		s.toggleTOC(false)
 	case "?":
-		s.helpOpen = true
-		s.feedback = "Help — q/Esc to close"
+		s.openHelp()
 	case "j", "down":
 		s.moveTOCCursor(1)
 	case "k", "up":

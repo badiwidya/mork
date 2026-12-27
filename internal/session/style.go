@@ -22,6 +22,9 @@ const (
 const (
 	sgrReset     = "\x1b[0m"
 	taskBoxWidth = 4 // terminal cells for "[ ] " or "[x] "
+
+	lightHighlightOpen = "\x1b[48;2;226;230;236;38;2;36;41;47m"
+	darkHighlightOpen  = "\x1b[48;2;44;49;60;38;2;220;223;228m"
 )
 
 type palette struct {
@@ -46,6 +49,7 @@ type palette struct {
 	codeOperatorParam string
 	headingParams     [6][]string
 	statusOpen        string
+	tocCursorOpen     string
 	searchMatchOpen   string
 	searchActiveOpen  string
 }
@@ -87,7 +91,8 @@ func paletteForTheme(t config.Theme) palette {
 				{"1", "38;2;191;57;137"},
 				{"1", "38;2;87;96;106"},
 			},
-			statusOpen:       "\x1b[48;2;226;230;236;38;2;36;41;47m",
+			statusOpen:       lightHighlightOpen,
+			tocCursorOpen:    lightHighlightOpen,
 			searchMatchOpen:  "\x1b[48;2;158;219;250;38;2;36;41;47m",
 			searchActiveOpen: "\x1b[48;2;245;166;35;38;2;24;26;31;1m",
 		}
@@ -126,7 +131,8 @@ func paletteForTheme(t config.Theme) palette {
 				{"1", "38;2;198;120;221"},
 				{"1", "38;2;157;165;180"},
 			},
-			statusOpen:       "\x1b[48;2;44;49;60;38;2;220;223;228m",
+			statusOpen:       darkHighlightOpen,
+			tocCursorOpen:    darkHighlightOpen,
 			searchMatchOpen:  "\x1b[48;2;45;92;128;38;2;240;244;248m",
 			searchActiveOpen: "\x1b[48;2;229;192;123;38;2;24;26;31;1m",
 		}
@@ -162,7 +168,7 @@ func paletteForTheme(t config.Theme) palette {
 				{"1", "35"},
 				{"1", "2"},
 			},
-			statusOpen:       "\x1b[7m",
+			tocCursorOpen:    "\x1b[1;36m",
 			searchMatchOpen:  "\x1b[1;4m",
 			searchActiveOpen: "\x1b[1;43;30m",
 		}
