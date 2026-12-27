@@ -168,7 +168,6 @@ func paletteForTheme(t config.Theme) palette {
 				{"1", "35"},
 				{"1", "2"},
 			},
-			statusOpen:       "\x1b[7m",
 			tocCursorOpen:    "\x1b[1;36m",
 			searchMatchOpen:  "\x1b[1;4m",
 			searchActiveOpen: "\x1b[1;43;30m",

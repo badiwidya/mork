@@ -119,11 +119,11 @@ func (st searchState) confirmed() bool {
 	return st.mode == searchConfirmed
 }
 
-func (st searchState) statusText() string {
+func (st searchState) statusText() statusMessage {
 	if st.mode == searchNone {
-		return ""
+		return statusMessage{}
 	}
-	return "/" + sanitize.Diagnostic(st.query)
+	return statusMessage{text: "/" + sanitize.Diagnostic(st.query)}
 }
 
 func (st searchState) countText() string {
@@ -533,7 +533,7 @@ func (s *Session) clearSearch() {
 	wasActive := s.search.active()
 	s.search = searchState{}
 	if wasActive {
-		s.feedback = ""
+		s.feedback = statusMessage{}
 	}
 }
 

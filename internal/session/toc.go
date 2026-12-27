@@ -191,8 +191,7 @@ func (s *Session) handleTOCKey(key string) bool {
 	case "t", "q", "esc":
 		s.toggleTOC(false)
 	case "?":
-		s.helpOpen = true
-		s.feedback = "Help — q/Esc to close"
+		s.openHelp()
 	case "j", "down":
 		s.moveTOCCursor(1)
 	case "k", "up":
