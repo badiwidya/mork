@@ -253,17 +253,32 @@ func TestSessionStatusLineSearchResizesAtGraphemeBoundaries(t *testing.T) {
 	s := session.New([]byte(query), 15, 10)
 	typeSearch(t, s, query)
 	wantStatusWidth(t, s, 15, " /e\u0301👩‍💻… 1/1 All ")
+	wantStyledStatus(t, s, " /e\u0301👩‍💻… \x1b[36m1/1\x1b[0m \x1b[30;46mAll \x1b[0m")
 
 	s.Resize(14, 10)
 	wantStatusWidth(t, s, 14, " /e\u0301…  1/1 All ")
+	wantStyledStatus(t, s, " /e\u0301…  \x1b[36m1/1\x1b[0m \x1b[30;46mAll \x1b[0m")
 	s.Resize(7, 10)
 	wantStatusWidth(t, s, 7, "1/1 All")
+	wantStyledStatus(t, s, "\x1b[36m1/1\x1b[0m \x1b[30;46mAll\x1b[0m")
 	s.Resize(4, 10)
 	wantStatusWidth(t, s, 4, "All")
+	wantStyledStatus(t, s, "\x1b[30;46m All\x1b[0m")
 	s.Resize(1, 10)
 	wantStatusWidth(t, s, 1)
+	wantStyledStatus(t, s, "\x1b[30;46mA\x1b[0m")
+	s.Resize(17, 10)
+	wantStyledStatus(t, s, " /"+query+" \x1b[36m1/1\x1b[0m \x1b[30;46mAll \x1b[0m")
 	s.Resize(20, 10)
 	wantStatusWidth(t, s, 20, "/"+query, "1/1 All")
+	wantStyledStatus(t, s, " /"+query+" \x1b[2m─\x1b[0m \x1b[36m1/1\x1b[0m \x1b[30;46m All \x1b[0m")
+}
+
+func wantStyledStatus(t *testing.T, s *session.Session, want string) {
+	t.Helper()
+	if got := s.StyledStatusLine(); got != want {
+		t.Errorf("StyledStatusLine() = %q, want %q", got, want)
+	}
 }
 
 func TestSessionStatusLineUnicodeDiagnostics(t *testing.T) {
@@ -274,9 +289,13 @@ func TestSessionStatusLineUnicodeDiagnostics(t *testing.T) {
 	s.SetExternalOpener(func(string) error { return err })
 	s.HandleClick(0, 0)
 	wantStatusWidth(t, s, 24, "日本語 missing", "All")
+	s.SetDocumentName("a.md")
+	wantStyledStatus(t, s, " a.md · \x1b[31m日本語 mis…\x1b[0m \x1b[30;46mAll \x1b[0m")
 
+	s.SetDocumentName("")
 	s.ReloadFailed(err)
 	wantStatusWidth(t, s, 24, " reload failed: 日… All ")
+	wantStyledStatus(t, s, " \x1b[33mreload failed: 日…\x1b[0m \x1b[30;46mAll \x1b[0m")
 }
 
 func TestSessionStatusLineNarrowAndSanitized(t *testing.T) {

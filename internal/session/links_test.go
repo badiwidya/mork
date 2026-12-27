@@ -334,6 +334,9 @@ func TestLinkMissingLeavesPreview(t *testing.T) {
 	s.HandleClick(50, 0)
 	wantUnchanged(t, s, before)
 	wantStatusContains(t, s, "README.md", "nope.md", "does not exist")
+	if got := s.StyledStatusLine(); !strings.HasPrefix(got, " README.md · \x1b[31m") || !strings.Contains(got, "does not exist\x1b[0m") {
+		t.Errorf("StyledStatusLine() = %q, want only the broken link error in red", got)
+	}
 }
 
 func TestLinkUnreadableLeavesPreview(t *testing.T) {

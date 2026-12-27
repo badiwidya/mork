@@ -6,7 +6,6 @@ import (
 	"image"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	"github.com/badiwidya/mork/internal/config"
 	"github.com/badiwidya/mork/internal/sanitize"
@@ -33,7 +32,7 @@ type Session struct {
 	docName       string
 	baseDir       string
 	filePath      string
-	feedback      string
+	feedback      statusMessage
 	reloadWarning string
 	openExternal  func(target string) error
 	visits        []visit
@@ -86,10 +85,6 @@ func (s *Session) SetMaxWidth(maxWidth int) {
 	s.rebuildLayout()
 	s.restoreOffset()
 	s.syncSearchAfterLayout()
-}
-
-func (s *Session) StatusBarStyle() (string, string) {
-	return paletteForTheme(s.theme).statusOpen, sgrReset
 }
 
 func (s *Session) EmptyRow() string {
@@ -186,7 +181,7 @@ func (s *Session) HandleClick(x, y int) {
 	}
 	resolved, err := resolveLink(s.baseDir, dest)
 	if err != nil {
-		s.feedback = sanitize.Diagnostic(err.Error())
+		s.feedback = statusError(err.Error())
 		return
 	}
 	switch resolved.kind {
@@ -197,14 +192,14 @@ func (s *Session) HandleClick(x, y int) {
 	case linkExternalURL, linkExternalPDF, linkExternalImage:
 		s.openExternalTarget(resolved.target)
 	default:
-		s.feedback = sanitize.Diagnostic(errUnsupportedDestination.Error())
+		s.feedback = statusError(errUnsupportedDestination.Error())
 	}
 }
 
 func (s *Session) followSameDocAnchor(fragment string) {
 	blockIdx, ok := s.doc.headingBlockIndex(fragment)
 	if !ok {
-		s.feedback = sanitize.Diagnostic(fmt.Sprintf("heading not found: #%s", fragment))
+		s.feedback = statusError(fmt.Sprintf("heading not found: #%s", fragment))
 		return
 	}
 	s.pushVisit(visit{
@@ -221,7 +216,7 @@ func (s *Session) followSameDocAnchor(fragment string) {
 func (s *Session) openLocalMarkdown(targetPath, fragment string) {
 	content, err := source.LoadFile(targetPath)
 	if err != nil {
-		s.feedback = sanitize.Diagnostic(err.Error())
+		s.feedback = statusError(err.Error())
 		return
 	}
 	doc := parseDocument(content)
@@ -230,7 +225,7 @@ func (s *Session) openLocalMarkdown(targetPath, fragment string) {
 	if fragment != "" {
 		blockIdx, ok := doc.headingBlockIndex(fragment)
 		if !ok {
-			s.feedback = sanitize.Diagnostic(fmt.Sprintf("heading not found: #%s", fragment))
+			s.feedback = statusError(fmt.Sprintf("heading not found: #%s", fragment))
 			return
 		}
 		anchor = lineAnchor{blockIdx: blockIdx, textOffset: 0}
@@ -255,19 +250,19 @@ func (s *Session) pushVisit(next visit) {
 	s.restoreVisit(next, next.doc)
 	s.pendingKey = ""
 	s.clearSearch()
-	s.feedback = ""
+	s.feedback = statusMessage{}
 }
 
 func (s *Session) openExternalTarget(target string) {
 	if s.openExternal == nil {
-		s.feedback = "external viewer unavailable"
+		s.feedback = statusError("external viewer unavailable")
 		return
 	}
 	if err := s.openExternal(target); err != nil {
-		s.feedback = sanitize.Diagnostic(err.Error())
+		s.feedback = statusError(err.Error())
 		return
 	}
-	s.feedback = ""
+	s.feedback = statusMessage{}
 }
 
 func (s *Session) viewportWidth() int {
@@ -383,7 +378,7 @@ func (s *Session) moveTo(target int) {
 	s.restoreVisit(v, doc)
 	s.pendingKey = ""
 	s.clearSearch()
-	s.feedback = ""
+	s.feedback = statusMessage{}
 	if err != nil {
 		s.ReloadFailed(err)
 	}
@@ -422,7 +417,7 @@ func (s *Session) ReloadFailed(err error) {
 		return
 	}
 	if !s.helpOpen && s.pendingKey == "" && !s.search.active() {
-		s.feedback = ""
+		s.feedback = statusMessage{}
 	}
 	s.reloadWarning = "reload failed: " + sanitize.Diagnostic(err.Error())
 }
@@ -484,38 +479,6 @@ func (s *Session) VisibleLines() []string {
 	return slices.Clone(docLines)
 }
 
-func (s *Session) StatusLine() string {
-	if s.width <= 0 || s.height <= 0 {
-		return ""
-	}
-	right := s.progressText()
-	if !s.helpOpen && s.pendingKey == "" {
-		if count := s.search.countText(); count != "" && cellWidth(count)+1+cellWidth(right) <= s.width {
-			right = count + " " + right
-		}
-	}
-	return formatStatusLine(s.width, s.leftText(), right)
-}
-
-func (s *Session) leftText() string {
-	detail := s.feedback
-	if s.reloadWarning != "" {
-		switch {
-		case detail == "":
-			detail = s.reloadWarning
-		case s.search.active() && !s.helpOpen && s.pendingKey == "":
-			detail += " · " + s.reloadWarning
-		}
-	}
-	if s.docName != "" && detail != "" {
-		return s.docName + " · " + detail
-	}
-	if detail != "" {
-		return detail
-	}
-	return s.docName
-}
-
 func (s *Session) progressText() string {
 	maxOff := s.maxOffset()
 	switch {
@@ -529,21 +492,6 @@ func (s *Session) progressText() string {
 		pct := min(99, max(1, (s.offset*100+maxOff/2)/maxOff))
 		return fmt.Sprintf("%d%%", pct)
 	}
-}
-
-func formatStatusLine(width int, left, right string) string {
-	rightWidth := cellWidth(right)
-	if width <= rightWidth {
-		return truncateRunes(right, width)
-	}
-	if width == rightWidth+1 {
-		return " " + right
-	}
-
-	available := width - rightWidth - 2
-	left = truncateCells(left, available-1)
-	gap := available - cellWidth(left)
-	return " " + left + strings.Repeat(" ", gap) + right + " "
 }
 
 func truncateRunes(s string, maxRunes int) string {
@@ -571,6 +519,11 @@ func (s *Session) HandleKey(key string) bool {
 		return s.handleSearchKey(key)
 	}
 	return s.handleReadingKey(key)
+}
+
+func (s *Session) openHelp() {
+	s.helpOpen = true
+	s.feedback = statusMessage{text: "Help — q/Esc to close"}
 }
 
 func (s *Session) handleHelpKey(key string) bool {
@@ -607,7 +560,7 @@ func (s *Session) handleReadingKey(key string) bool {
 	}
 	if key == "g" || key == "]" || key == "[" {
 		s.pendingKey = key
-		s.feedback = key
+		s.feedback = statusMessage{text: key}
 		return false
 	}
 
@@ -615,8 +568,7 @@ func (s *Session) handleReadingKey(key string) bool {
 	case "q":
 		return true
 	case "?":
-		s.helpOpen = true
-		s.feedback = "Help — q/Esc to close"
+		s.openHelp()
 	case "t":
 		s.toggleTOC(true)
 	case "/":

@@ -112,8 +112,8 @@ func TestModelViewUsesAltScreen(t *testing.T) {
 	if !strings.Contains(lines[2], "Body") {
 		t.Errorf("lines[2] = %q, want containing Body", lines[2])
 	}
-	if !strings.HasPrefix(lines[3], "\x1b[7m") || !strings.HasSuffix(lines[3], "\x1b[0m") {
-		t.Errorf("lines[3] = %q, want reverse-video status line", lines[3])
+	if strings.Contains(lines[3], "\x1b[7m") || !strings.HasSuffix(lines[3], "\x1b[30;46m All \x1b[0m") {
+		t.Errorf("lines[3] = %q, want progress badge without reverse video", lines[3])
 	}
 	if !strings.Contains(lines[3], "All") {
 		t.Errorf("lines[3] = %q, want containing All", lines[3])
