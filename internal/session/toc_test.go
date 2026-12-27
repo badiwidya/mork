@@ -266,6 +266,61 @@ func tocSelectionDoc() string {
 	return strings.Join(blocks, "\n\n")
 }
 
+func TestTOCCursorMovesWithoutScrollingPreview(t *testing.T) {
+	t.Parallel()
+
+	s := session.New([]byte(tocSelectionDoc()), 23, 10)
+	pressKeys(t, s, "t")
+	before := s.VisibleLines()
+	if !strings.HasPrefix(before[1], "\x1b[1;36m▸ Top      \x1b[0m") {
+		t.Fatalf("selected row = %q, want bold cyan cursor and heading reset before divider", before[1])
+	}
+
+	pressKeys(t, s, "j")
+	after := s.VisibleLines()
+	if !strings.HasPrefix(after[1], "  Top      ") {
+		t.Errorf("previous row = %q, want plain heading", after[1])
+	}
+	if !strings.HasPrefix(after[2], "\x1b[1;36m▸   Target \x1b[0m") {
+		t.Errorf("selected row = %q, want bold cyan cursor and nested heading", after[2])
+	}
+	for i, line := range after {
+		if tocRightCell(line) != tocRightCell(before[i]) {
+			t.Errorf("moving cursor changed preview row %d: %q", i, line)
+		}
+	}
+
+	pressKeys(t, s, "k")
+	wantUnchanged(t, s, before)
+}
+
+func TestTOCCursorPreservesGraphemesOnResize(t *testing.T) {
+	t.Parallel()
+
+	s := session.New([]byte("# Top\n\n## 界e\u0301界 details\n"), 80, 10)
+	pressKeys(t, s, "t", "j")
+	before := s.VisibleLines()
+
+	s.Resize(19, 10)
+	lines := s.VisibleLines()
+	if !strings.HasPrefix(lines[2], "\x1b[1;36m▸   界e\u0301… \x1b[0m") {
+		t.Errorf("narrow selected row = %q, want intact accent and space before divider", lines[2])
+	}
+	for row, line := range lines {
+		if col := tocDividerColumn(line); col != 9 {
+			t.Errorf("row %d divider column = %d, want 9", row, col)
+		}
+	}
+
+	s.Resize(4, 10)
+	if line := s.VisibleLines()[2]; !strings.HasPrefix(line, "\x1b[1;36m▸\x1b[0m") {
+		t.Errorf("one-cell panel row = %q, want just the cursor", line)
+	}
+
+	s.Resize(80, 10)
+	wantUnchanged(t, s, before)
+}
+
 func TestTOCSelectionJumpsAddsVisitAndKeepsPanelOpen(t *testing.T) {
 	t.Parallel()
 
